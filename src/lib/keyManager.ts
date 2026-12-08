@@ -1,7 +1,7 @@
 // ============================================================
 // API Base — Wispbyte backend (change this if your IP/port changes)
 // ============================================================
-const API_BASE = "http://78.154.103.51:12446";
+const API_BASE = "";
 
 // Admin password = API_SECRET from backend .env
 // Default is JSK@Admin2024 (same as your .env)
