@@ -134,7 +134,7 @@ export async function botStartToken(
     const res = await fetch(`${API_BASE}/api/token/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key, token, settings, apiSecret: key }),
+      body: JSON.stringify({ token, settings, keyRef: key, apiSecret: key }),
     });
     return await res.json();
   } catch (e) {
@@ -151,14 +151,18 @@ export async function botStopToken(
     const res = await fetch(`${API_BASE}/api/token/stop`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key, token, tid, apiSecret: key }),
+      body: JSON.stringify({
+        keyRef: key,
+        tokens: [token],
+        tids: tid ? [tid] : [],
+        apiSecret: key,
+      }),
     });
     return await res.json();
   } catch (e) {
     return { ok: false, error: String(e) };
   }
 }
-
 export async function getMyTokens(key: string): Promise<{ ok: boolean; tokens?: LiveTokenInfo[]; error?: string }> {
   try {
     // Backend uses GET /api/my-tokens?apiSecret=...
