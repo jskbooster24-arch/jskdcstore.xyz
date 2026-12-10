@@ -4,12 +4,14 @@ import {
   Check, Lock, RefreshCw, LogOut, Settings, Wifi,
   Clock, Loader2, Server, Activity,
   Hash, CheckCircle, XCircle, Zap, AlertTriangle, User,
+  StopCircle, ListTree, Globe2,
 } from "lucide-react";
 import {
   checkAdminPassword, setAdminPassword, getAllEntries,
   createKey, deleteKey, deleteExpiredKeys, isKeyExpired, getBotStatus, getJoinHistory,
+  adminStopWorker, adminRemoveWorker, getActivity,
   TOOL_LABELS, EXPIRY_LABELS,
-  type ToolId, type KeyEntry,
+  type ToolId, type KeyEntry, type ActivityEntry,
 } from "@/lib/keyManager";
 
 const TOOL_IDS: ToolId[] = ["mass-dm", "token-checker", "onliner", "server-joiner", "booster", "admin"];
@@ -48,9 +50,10 @@ function sortKeys(entries: KeyEntry[]): KeyEntry[] {
 }
 
 type BotToken = {
+  tid?: string;
   status: string; username?: string; userId?: string; avatar?: string;
   presence?: string; currentStatusText?: string; error?: string;
-  tokenPreview?: string; startedAt?: number;
+  tokenPreview?: string; startedAt?: number; keyRef?: string;
 };
 
 type JoinEntry = {
@@ -73,7 +76,10 @@ export default function Admin() {
   const [newPass,         setNewPass]          = useState("");
   const [newPassConfirm,  setNewPassConfirm]   = useState("");
   const [passMsg,         setPassMsg]          = useState("");
-  const [activeTab,       setActiveTab]        = useState<ToolId | "bot-status" | "join-history" | "settings">("mass-dm");
+  const [activeTab,       setActiveTab]        = useState<ToolId | "bot-status" | "join-history" | "activity" | "settings">("mass-dm");
+  const [botBusyTid,      setBotBusyTid]       = useState<string | null>(null);
+  const [activityEntries, setActivityEntries]  = useState<ActivityEntry[]>([]);
+  const [activityLoading, setActivityLoading]  = useState(false);
   const [selectedExpiry,  setSelectedExpiry]   = useState<number>(-1);
   const [labelInput,      setLabelInput]       = useState("");
   const [creating,        setCreating]         = useState(false);
@@ -107,10 +113,42 @@ export default function Admin() {
     setJoinLoading(false);
   }, [adminPass]);
 
+  const loadActivity = useCallback(async () => {
+    setActivityLoading(true);
+    const res = await getActivity(adminPass, 400);
+    if (res.ok && res.entries) setActivityEntries(res.entries);
+    setActivityLoading(false);
+  }, [adminPass]);
+
   useEffect(() => {
     if (authed && activeTab === "bot-status")   void loadBotStatus();
     if (authed && activeTab === "join-history") void loadJoinHistory();
-  }, [authed, activeTab, loadBotStatus, loadJoinHistory]);
+    if (authed && activeTab === "activity")     void loadActivity();
+  }, [authed, activeTab, loadBotStatus, loadJoinHistory, loadActivity]);
+
+  // Keep Bot Server tab live while it's open — new tokens / reconnects show up without clicking Refresh
+  useEffect(() => {
+    if (!authed || activeTab !== "bot-status") return;
+    const id = setInterval(() => void loadBotStatus(), 10000);
+    return () => clearInterval(id);
+  }, [authed, activeTab, loadBotStatus]);
+
+  const handleBotStop = async (bt: BotToken) => {
+    if (!bt.tid) return;
+    setBotBusyTid(bt.tid);
+    await adminStopWorker(adminPass, bt.tid);
+    await loadBotStatus();
+    setBotBusyTid(null);
+  };
+
+  const handleBotDelete = async (bt: BotToken) => {
+    if (!bt.tid) return;
+    if (!confirm(`Remove ${bt.username ?? "this account"} from the bot server completely?`)) return;
+    setBotBusyTid(bt.tid);
+    await adminRemoveWorker(adminPass, bt.tid);
+    await loadBotStatus();
+    setBotBusyTid(null);
+  };
 
   const handleLogin = async () => {
     setLoggingIn(true); setPassError("");
@@ -256,6 +294,10 @@ export default function Admin() {
             className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${activeTab === "join-history" ? "gradient-purple text-white" : "text-gray-400 hover:text-white"}`}>
             <Activity size={13} /> Join History
           </button>
+          <button onClick={() => setActiveTab("activity")}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${activeTab === "activity" ? "gradient-purple text-white" : "text-gray-400 hover:text-white"}`}>
+            <ListTree size={13} /> Activity Log
+          </button>
           <button onClick={() => setActiveTab("settings")}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${activeTab === "settings" ? "gradient-purple text-white" : "text-gray-400 hover:text-white"}`}>
             <Settings size={13} /> Settings
@@ -379,7 +421,7 @@ export default function Admin() {
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-xl font-bold text-white">Bot Server — Live Tokens</h2>
-                <p className="text-gray-500 text-sm mt-0.5">Tokens currently running 24/7 on bothosting.net</p>
+                <p className="text-gray-500 text-sm mt-0.5">All accounts currently running 24/7, across every key · auto-refreshes every 10s</p>
               </div>
               <button onClick={loadBotStatus} disabled={botLoading}
                 className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white"
@@ -393,7 +435,7 @@ export default function Admin() {
               <div className="text-center py-16">
                 <Server size={44} className="text-gray-700 mx-auto mb-3" />
                 <p className="text-gray-500 text-sm">No active tokens on bot server.</p>
-                <p className="text-gray-600 text-xs mt-1">Make sure BOT_SERVER_URL is set in Netlify env vars.</p>
+                <p className="text-gray-600 text-xs mt-1">Nobody has started an onliner account yet.</p>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -419,6 +461,23 @@ export default function Admin() {
                     {bt.currentStatusText && <p className="text-purple-300 text-xs truncate">{bt.currentStatusText}</p>}
                     {bt.error && <p className="text-red-400 text-xs truncate">{bt.error}</p>}
                     <p className="text-gray-700 text-xs font-mono mt-1 truncate">{bt.tokenPreview}</p>
+                    {bt.keyRef && (
+                      <p className="text-xs text-gray-600 mt-0.5 truncate">
+                        Key: <span className="text-purple-300 font-mono">{bt.keyRef}</span>
+                      </p>
+                    )}
+                    <div className="flex items-center gap-2 mt-3">
+                      <button onClick={() => handleBotStop(bt)} disabled={botBusyTid === bt.tid || !bt.tid}
+                        className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold text-gray-300 hover:text-white disabled:opacity-40 transition-colors"
+                        style={{ background: "rgba(245,166,35,0.1)", border: "1px solid rgba(245,166,35,0.25)" }}>
+                        {botBusyTid === bt.tid ? <Loader2 size={11} className="animate-spin" /> : <StopCircle size={11} />} Stop
+                      </button>
+                      <button onClick={() => handleBotDelete(bt)} disabled={botBusyTid === bt.tid || !bt.tid}
+                        className="flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold text-red-300 hover:text-white disabled:opacity-40 transition-colors"
+                        style={{ background: "rgba(220,38,38,0.12)", border: "1px solid rgba(220,38,38,0.3)" }}>
+                        <Trash2 size={11} /> Delete
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -472,6 +531,37 @@ export default function Admin() {
                       ))}
                     </div>
                   </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ── ACTIVITY LOG ── */}
+        {activeTab === "activity" && (
+          <div className="space-y-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-xl font-bold text-white">Activity Log</h2>
+                <p className="text-gray-500 text-sm mt-0.5">Every login, token start/stop, server join and boost — newest first</p>
+              </div>
+              <button onClick={loadActivity} disabled={activityLoading}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white"
+                style={{ background: "rgba(179,26,255,0.12)", border: "1px solid rgba(179,26,255,0.2)" }}>
+                <RefreshCw size={14} className={activityLoading ? "animate-spin" : ""} /> Refresh
+              </button>
+            </div>
+            {activityLoading ? (
+              <div className="flex items-center justify-center py-16"><Loader2 size={28} className="text-purple-400 animate-spin" /></div>
+            ) : activityEntries.length === 0 ? (
+              <div className="text-center py-16">
+                <ListTree size={44} className="text-gray-700 mx-auto mb-3" />
+                <p className="text-gray-500 text-sm">No activity recorded yet.</p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {activityEntries.map((e, i) => (
+                  <ActivityRow key={i} entry={e} />
                 ))}
               </div>
             )}
@@ -562,6 +652,50 @@ function KeyRow({
       <button onClick={onDelete} className="p-2 text-gray-600 hover:text-red-400 transition-colors rounded-xl hover:bg-red-400/10">
         <Trash2 size={15} />
       </button>
+    </div>
+  );
+}
+
+// ─── Activity Row Component ───────────────────────────────────────────────────
+
+const ACTIVITY_LABELS: Record<string, { label: string; color: string }> = {
+  login:          { label: "Logged in",        color: "#23d160" },
+  login_failed:   { label: "Login failed",     color: "#ed4245" },
+  token_start:    { label: "Started account",  color: "#23d160" },
+  token_stop:     { label: "Stopped account",  color: "#f5a623" },
+  token_remove:   { label: "Removed account",  color: "#ed4245" },
+  token_edit:     { label: "Edited account",   color: "#b31aff" },
+  server_join:    { label: "Server join",      color: "#3b82f6" },
+  boost:          { label: "Profile boost",    color: "#b31aff" },
+};
+
+function ActivityRow({ entry }: { entry: ActivityEntry }) {
+  const meta = ACTIVITY_LABELS[entry.event] ?? { label: entry.event, color: "#747f8d" };
+  const d = entry.details || {};
+  const detailBits: string[] = [];
+  if (typeof d.toolId === "string" && d.toolId) detailBits.push(`tool: ${d.toolId}`);
+  if (typeof d.reason === "string" && d.reason) detailBits.push(`reason: ${d.reason}`);
+  if (typeof d.tid === "string" && d.tid) detailBits.push(`tid: ${d.tid}`);
+  if (typeof d.invite === "string" && d.invite) detailBits.push(`invite: ${d.invite}`);
+  if (typeof d.guildId === "string" && d.guildId) detailBits.push(`guild: ${d.guildId}`);
+  if (typeof d.total === "number") detailBits.push(`${d.success ?? 0}/${d.total} succeeded`);
+  if (Array.isArray(d.stopped)) detailBits.push(`${d.stopped.length} stopped`);
+  if (typeof d.presence === "string" && d.presence) detailBits.push(`presence: ${d.presence}`);
+
+  return (
+    <div className="card-dark rounded-xl p-3 flex items-center gap-3 flex-wrap" style={{ border: "1px solid rgba(179,26,255,0.1)" }}>
+      <span className="text-xs font-bold px-2 py-1 rounded-full shrink-0" style={{ background: meta.color + "22", color: meta.color }}>
+        {meta.label}
+      </span>
+      <div className="flex-1 min-w-0 flex items-center gap-2 flex-wrap text-xs text-gray-400">
+        {entry.label && <span className="text-purple-300 font-semibold flex items-center gap-1"><User size={10} /> {entry.label}</span>}
+        {entry.keyRef && <span className="font-mono text-gray-600">{entry.keyRef}</span>}
+        {detailBits.length > 0 && <span className="text-gray-500">· {detailBits.join(" · ")}</span>}
+      </div>
+      <div className="flex items-center gap-3 text-xs text-gray-500 shrink-0">
+        <span className="flex items-center gap-1"><Globe2 size={11} /> {entry.country} · {entry.ip}</span>
+        <span>{new Date(entry.ts).toLocaleString()}</span>
+      </div>
     </div>
   );
 }

@@ -18,6 +18,7 @@ export default function KeyGate({ toolId, toolName, children }: KeyGateProps) {
   const [error, setError] = useState("");
   const [valid, setValid] = useState(false);
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
+  const [label, setLabel] = useState("");
 
   // Auto-validate saved key on mount
   useEffect(() => {
@@ -27,6 +28,7 @@ export default function KeyGate({ toolId, toolName, children }: KeyGateProps) {
       if (result.valid) {
         setValid(true);
         setExpiresAt(result.expiresAt ?? null);
+        setLabel(result.label ?? "");
       } else {
         localStorage.removeItem(`${LS_PREFIX}${toolId}`);
         setKey("");
@@ -50,6 +52,7 @@ export default function KeyGate({ toolId, toolName, children }: KeyGateProps) {
       setKey(normalized);
       setValid(true);
       setExpiresAt(result.expiresAt ?? null);
+      setLabel(result.label ?? "");
     } else {
       setError(result.reason === "expired" ? "This key has expired." : "Invalid key. Contact admin on Discord.");
     }
@@ -62,6 +65,7 @@ export default function KeyGate({ toolId, toolName, children }: KeyGateProps) {
     setInput("");
     setValid(false);
     setExpiresAt(null);
+    setLabel("");
     setError("");
   };
 
@@ -81,6 +85,7 @@ export default function KeyGate({ toolId, toolName, children }: KeyGateProps) {
         <div className="fixed top-[68px] right-4 z-40 flex items-center gap-2 px-3 py-1.5 rounded-full text-xs text-green-300 font-semibold"
           style={{ background: "rgba(34,197,94,0.12)", border: "1px solid rgba(34,197,94,0.25)", backdropFilter: "blur(8px)" }}>
           <CheckCircle size={12} className="text-green-400" />
+          {label ? `${label} · ` : ""}
           {expiresAt ? `Key valid · ${Math.max(0, Math.round((expiresAt - Date.now()) / 3600000))}h left` : "Key valid · Never expires"}
           <button onClick={handleLogout} className="ml-1 text-gray-500 hover:text-red-400 transition-colors text-xs">✕</button>
         </div>

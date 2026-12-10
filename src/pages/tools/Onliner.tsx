@@ -6,7 +6,10 @@ import {
   Loader2, RefreshCw,
 } from "lucide-react";
 import KeyGate from "@/components/KeyGate";
-import { botStartToken, botStopToken, getMyTokens, type LiveTokenInfo } from "@/lib/keyManager";
+import {
+  botStartToken, botStopToken, getMyTokens, removeToken, updateTokenSettings,
+  type LiveTokenInfo,
+} from "@/lib/keyManager";
 
 type PresenceStatus = "online" | "idle" | "dnd" | "invisible";
 const STATUS_COLORS: Record<PresenceStatus, string> = {
@@ -294,17 +297,27 @@ function BotServerMode({ toolKey }: { toolKey: string }) {
   const [running,      setRunning]      = useState(false);
   const [loading,      setLoading]      = useState(false);
   const [liveLoading,  setLiveLoading]  = useState(false);
+  const [busyTid,      setBusyTid]      = useState<string | null>(null);
+
+  // Inline edit mini-form state
+  const [editingTid,      setEditingTid]      = useState<string | null>(null);
+  const [editPresence,    setEditPresence]    = useState<PresenceStatus>("online");
+  const [editCustom,      setEditCustom]      = useState(false);
+  const [editStatusText,  setEditStatusText]  = useState("");
+  const [editSaving,      setEditSaving]      = useState(false);
+  const [editError,       setEditError]       = useState("");
+
   const refreshRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // On mount: fetch already-running tokens for this key
   const fetchMyTokens = useCallback(async (showLoader = false) => {
     if (showLoader) setLiveLoading(true);
     const res = await getMyTokens(toolKey);
-    if (res.ok && res.tokens && res.tokens.length > 0) {
+    if (res.ok && res.tokens) {
       const mapped = res.tokens.map((t: LiveTokenInfo) => ({
         token:     t.tokenPreview ?? "",
         status:    t.status === "connected" ? "running" : t.status ?? "running",
-        tid:       undefined,
+        tid:       t.tid,
         error:     t.error,
         username:  t.username,
         avatar:    t.avatar,
@@ -313,15 +326,15 @@ function BotServerMode({ toolKey }: { toolKey: string }) {
         statusText: t.currentStatusText,
       }));
       setTokenStates(mapped);
-      setRunning(true);
+      setRunning(mapped.length > 0);
     }
     if (showLoader) setLiveLoading(false);
   }, [toolKey]);
 
   useEffect(() => {
     void fetchMyTokens(true);
-    // Auto-refresh every 30s
-    refreshRef.current = setInterval(() => { void fetchMyTokens(); }, 30000);
+    // Auto-refresh every 15s so reconnects / status changes show up quickly
+    refreshRef.current = setInterval(() => { void fetchMyTokens(); }, 15000);
     return () => { if (refreshRef.current) clearInterval(refreshRef.current); };
   }, [fetchMyTokens]);
 
@@ -329,48 +342,92 @@ function BotServerMode({ toolKey }: { toolKey: string }) {
     const tokens = tokensInput.split("\n").map((t) => t.trim()).filter(Boolean);
     if (!tokens.length) return;
     setLoading(true);
-    setTokenStates(tokens.map((t) => ({ token: t, status: "sending" })));
+    setTokenStates((prev) => [
+      ...prev,
+      ...tokens.map((t) => ({ token: t, status: "sending" })),
+    ]);
     const settings = {
       presenceStatus, enableCustomStatus, rotateStatuses,
       statusList, rotateInterval, enableActivity,
       activityType, activityName, enableStream, streamUrl,
     };
-    const results: typeof tokenStates = [];
     for (const token of tokens) {
-      const res = await botStartToken(toolKey, token, settings);
-      results.push({
-        token,
-        status: res.ok ? "running" : "error",
-        tid: res.tid,
-        error: res.error,
-      });
+      await botStartToken(toolKey, token, settings);
     }
-    setTokenStates(results);
-    setRunning(true);
+    setTokensInput("");
     setLoading(false);
-    // Refresh after 3s to get live data
-    setTimeout(() => void fetchMyTokens(), 3000);
+    setRunning(true);
+    // Refresh after 3s to get live data (username/avatar once READY arrives)
+    setTimeout(() => void fetchMyTokens(true), 3000);
   };
 
-  const handleStop = async () => {
+  // Stop ALL tokens on this key
+  const handleStopAll = async () => {
     setLoading(true);
     for (const ts of tokenStates) {
-      if (ts.token && !ts.token.endsWith("...")) {
-        await botStopToken(toolKey, ts.token, ts.tid);
-      }
+      await botStopToken(toolKey, ts.token, ts.tid);
     }
-    setTokenStates((prev) => prev.map((t) => ({ ...t, status: "stopped" })));
-    setRunning(false);
     setLoading(false);
+    setTimeout(() => void fetchMyTokens(true), 1200);
+  };
+
+  // Stop ONE token
+  const handleStopOne = async (ts: (typeof tokenStates)[number]) => {
+    setBusyTid(ts.tid ?? ts.token);
+    await botStopToken(toolKey, ts.token, ts.tid);
+    await fetchMyTokens(true);
+    setBusyTid(null);
+  };
+
+  // Permanently remove ONE token (stop + drop from list)
+  const handleDeleteOne = async (ts: (typeof tokenStates)[number]) => {
+    if (!confirm("Remove this account from the server completely? You'll need to paste the token again to bring it back.")) return;
+    setBusyTid(ts.tid ?? ts.token);
+    await removeToken(toolKey, ts.token, ts.tid);
+    await fetchMyTokens(true);
+    setBusyTid(null);
+  };
+
+  const openEdit = (ts: (typeof tokenStates)[number]) => {
+    if (!ts.tid) return; // can't edit without a tid (shouldn't happen once running)
+    setEditingTid(ts.tid);
+    setEditPresence((ts.presence as PresenceStatus) || "online");
+    setEditCustom(!!ts.statusText);
+    setEditStatusText(ts.statusText || "");
+    setEditError("");
+  };
+
+  const saveEdit = async () => {
+    if (!editingTid) return;
+    setEditSaving(true);
+    setEditError("");
+    const res = await updateTokenSettings(toolKey, editingTid, {
+      presenceStatus: editPresence,
+      enableCustomStatus: editCustom,
+      rotateStatuses: false,
+      statusList: editStatusText,
+      rotateInterval: 60,
+      enableActivity: false,
+      activityType: 0,
+      activityName: "",
+      enableStream: false,
+      streamUrl: "",
+    });
+    setEditSaving(false);
+    if (res.ok) {
+      setEditingTid(null);
+      await fetchMyTokens(true);
+    } else {
+      setEditError(res.error || "This account isn't running right now — stop it and start it again instead.");
+    }
   };
 
   const tokenCount = tokensInput.split("\n").filter((t) => t.trim()).length;
-  const STATUS_COLORS: Record<string, string> = { online: "#23d160", idle: "#f5a623", dnd: "#ed4245", invisible: "#747f8d" };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <ConfigPanel
-        running={running || loading}
+        running={false}
         tokensInput={tokensInput} setTokensInput={setTokensInput}
         presenceStatus={presenceStatus} setPresenceStatus={setPresenceStatus}
         enableCustomStatus={enableCustomStatus} setEnableCustomStatus={setEnableCustomStatus}
@@ -390,24 +447,23 @@ function BotServerMode({ toolKey }: { toolKey: string }) {
             <Server size={18} className="text-green-400 mt-0.5 shrink-0" />
             <div>
               <p className="text-green-300 font-bold text-sm">Bot Server Mode — 24/7 Online</p>
-              <p className="text-gray-400 text-xs mt-1">Tokens run on the bot server. They stay online even when you close your browser.</p>
+              <p className="text-gray-400 text-xs mt-1">Tokens run on the bot server. They stay online even when you close your browser. Paste new tokens above and press Start — already-running accounts keep going.</p>
             </div>
           </div>
         </div>
 
         <div className="flex gap-3">
-          {!running ? (
-            <button onClick={handleStart} disabled={!tokenCount || loading}
-              className="flex-1 flex items-center justify-center gap-2 py-3.5 rounded-xl text-sm font-bold text-white gradient-purple glow-btn transition-all hover:scale-105 disabled:opacity-40">
-              {loading ? <Loader2 size={16} className="animate-spin" /> : <Server size={16} />}
-              {loading ? "Sending to Server..." : "Start on Bot Server"}
-            </button>
-          ) : (
-            <button onClick={handleStop} disabled={loading}
-              className="flex-1 flex items-center justify-center gap-2 py-3.5 rounded-xl text-sm font-bold text-white transition-all"
+          <button onClick={handleStart} disabled={!tokenCount || loading}
+            className="flex-1 flex items-center justify-center gap-2 py-3.5 rounded-xl text-sm font-bold text-white gradient-purple glow-btn transition-all hover:scale-105 disabled:opacity-40">
+            {loading ? <Loader2 size={16} className="animate-spin" /> : <Server size={16} />}
+            {loading ? "Sending to Server..." : "Start on Bot Server"}
+          </button>
+          {running && (
+            <button onClick={handleStopAll} disabled={loading}
+              className="flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl text-sm font-bold text-white transition-all"
               style={{ background: "rgba(220,38,38,0.3)", border: "1px solid rgba(220,38,38,0.5)" }}>
               {loading ? <Loader2 size={16} className="animate-spin" /> : <StopCircle size={16} />}
-              {loading ? "Stopping..." : "Stop All from Server"}
+              Stop All
             </button>
           )}
           <button onClick={() => fetchMyTokens(true)} disabled={liveLoading}
@@ -434,35 +490,97 @@ function BotServerMode({ toolKey }: { toolKey: string }) {
               <p className="text-gray-700 text-xs mt-1">Add tokens above and click "Start on Bot Server"</p>
             </div>
           ) : (
-            <div className="space-y-2 max-h-80 overflow-y-auto">
-              {tokenStates.map((ts, i) => (
-                <div key={i} className="rounded-xl p-3 flex items-center gap-3"
-                  style={{
-                    background: ts.status === "running" ? "rgba(34,197,94,0.06)" : ts.status === "error" ? "rgba(239,68,68,0.06)" : "rgba(179,26,255,0.05)",
-                    border: `1px solid ${ts.status === "running" ? "rgba(34,197,94,0.2)" : ts.status === "error" ? "rgba(239,68,68,0.2)" : "rgba(179,26,255,0.12)"}`,
-                  }}>
-                  {ts.avatar && ts.userId
-                    ? <img src={avatarUrl(ts.userId, ts.avatar)} alt="" className="w-8 h-8 rounded-full object-cover shrink-0" />
-                    : <div className="w-8 h-8 rounded-full gradient-purple shrink-0 flex items-center justify-center text-xs text-white font-bold">
-                        {ts.username ? ts.username[0].toUpperCase() : "?"}
-                      </div>}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      {ts.presence && <span className="w-2 h-2 rounded-full shrink-0" style={{ background: STATUS_COLORS[ts.presence] ?? "#747f8d" }} />}
-                      <span className="text-xs font-semibold text-white truncate">{ts.username ?? ts.token.substring(0, 20) + "..."}</span>
+            <div className="space-y-2 max-h-[32rem] overflow-y-auto">
+              {tokenStates.map((ts, i) => {
+                const rowBusy = busyTid === (ts.tid ?? ts.token);
+                const isEditing = editingTid && ts.tid === editingTid;
+                return (
+                  <div key={ts.tid ?? i} className="rounded-xl p-3"
+                    style={{
+                      background: ts.status === "running" ? "rgba(34,197,94,0.06)" : ts.status === "error" ? "rgba(239,68,68,0.06)" : "rgba(179,26,255,0.05)",
+                      border: `1px solid ${ts.status === "running" ? "rgba(34,197,94,0.2)" : ts.status === "error" ? "rgba(239,68,68,0.2)" : "rgba(179,26,255,0.12)"}`,
+                    }}>
+                    <div className="flex items-center gap-3">
+                      {ts.avatar && ts.userId
+                        ? <img src={avatarUrl(ts.userId, ts.avatar)} alt="" className="w-8 h-8 rounded-full object-cover shrink-0" />
+                        : <div className="w-8 h-8 rounded-full gradient-purple shrink-0 flex items-center justify-center text-xs text-white font-bold">
+                            {ts.username ? ts.username[0].toUpperCase() : "?"}
+                          </div>}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          {ts.presence && <span className="w-2 h-2 rounded-full shrink-0" style={{ background: STATUS_COLORS[ts.presence as PresenceStatus] ?? "#747f8d" }} />}
+                          <span className="text-xs font-semibold text-white truncate">{ts.username ?? ts.token}</span>
+                          {ts.userId && <span className="text-[10px] text-gray-600 font-mono shrink-0">#{ts.userId}</span>}
+                        </div>
+                        {ts.statusText && <p className="text-purple-300 text-xs truncate mt-0.5">{ts.statusText}</p>}
+                        {ts.error && <p className="text-red-400 text-xs truncate mt-0.5">{ts.error}</p>}
+                      </div>
+                      <div className="shrink-0">
+                        {ts.status === "running"  && <CheckCircle size={14} className="text-green-400" />}
+                        {ts.status === "error"    && <XCircle    size={14} className="text-red-400" />}
+                        {ts.status === "sending"  && <Loader2    size={14} className="text-purple-400 animate-spin" />}
+                        {ts.status === "stopped"  && <WifiOff    size={14} className="text-gray-500" />}
+                        {ts.status === "connecting" && <Loader2  size={14} className="text-purple-400 animate-spin" />}
+                      </div>
                     </div>
-                    {ts.statusText && <p className="text-purple-300 text-xs truncate mt-0.5">{ts.statusText}</p>}
-                    {ts.error && <p className="text-red-400 text-xs truncate mt-0.5">{ts.error}</p>}
+
+                    {/* Per-token actions */}
+                    <div className="flex items-center gap-2 mt-2 pl-11">
+                      <button onClick={() => handleStopOne(ts)} disabled={rowBusy || !ts.tid}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-gray-300 hover:text-white disabled:opacity-40 transition-colors"
+                        style={{ background: "rgba(245,166,35,0.1)", border: "1px solid rgba(245,166,35,0.25)" }}>
+                        {rowBusy ? <Loader2 size={11} className="animate-spin" /> : <StopCircle size={11} />} Stop
+                      </button>
+                      <button onClick={() => openEdit(ts)} disabled={rowBusy || !ts.tid}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-gray-300 hover:text-white disabled:opacity-40 transition-colors"
+                        style={{ background: "rgba(179,26,255,0.1)", border: "1px solid rgba(179,26,255,0.25)" }}>
+                        Edit
+                      </button>
+                      <button onClick={() => handleDeleteOne(ts)} disabled={rowBusy}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-red-300 hover:text-white disabled:opacity-40 transition-colors ml-auto"
+                        style={{ background: "rgba(220,38,38,0.12)", border: "1px solid rgba(220,38,38,0.3)" }}>
+                        {rowBusy ? <Loader2 size={11} className="animate-spin" /> : null} Delete
+                      </button>
+                    </div>
+
+                    {/* Inline edit mini-form */}
+                    {isEditing && (
+                      <div className="mt-3 pl-11 pr-1 space-y-2 border-t pt-3" style={{ borderColor: "rgba(179,26,255,0.15)" }}>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {(["online", "idle", "dnd", "invisible"] as PresenceStatus[]).map((s) => (
+                            <button key={s} onClick={() => setEditPresence(s)}
+                              className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] font-semibold ${editPresence === s ? "text-white" : "text-gray-400"}`}
+                              style={{ background: editPresence === s ? STATUS_COLORS[s] + "33" : "rgba(179,26,255,0.06)", border: `1px solid ${editPresence === s ? STATUS_COLORS[s] + "77" : "rgba(179,26,255,0.12)"}` }}>
+                              <span className="w-2 h-2 rounded-full" style={{ background: STATUS_COLORS[s] }} />{STATUS_LABELS[s]}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Toggle value={editCustom} onChange={setEditCustom} />
+                          <span className="text-[11px] text-gray-400">Custom status text</span>
+                        </div>
+                        {editCustom && (
+                          <input value={editStatusText} onChange={(e) => setEditStatusText(e.target.value)}
+                            placeholder="Your status text..."
+                            className="w-full px-3 py-1.5 rounded-lg text-xs text-white placeholder-gray-600 outline-none"
+                            style={{ background: "rgba(179,26,255,0.07)", border: "1px solid rgba(179,26,255,0.2)" }} />
+                        )}
+                        {editError && <p className="text-red-400 text-[11px]">{editError}</p>}
+                        <div className="flex gap-2 pt-1">
+                          <button onClick={saveEdit} disabled={editSaving}
+                            className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold text-white gradient-purple">
+                            {editSaving ? <Loader2 size={11} className="animate-spin" /> : null} Save
+                          </button>
+                          <button onClick={() => setEditingTid(null)}
+                            className="px-3 py-1.5 rounded-lg text-[11px] font-semibold text-gray-400 hover:text-white">
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div className="shrink-0">
-                    {ts.status === "running"  && <CheckCircle size={14} className="text-green-400" />}
-                    {ts.status === "error"    && <XCircle    size={14} className="text-red-400" />}
-                    {ts.status === "sending"  && <Loader2    size={14} className="text-purple-400 animate-spin" />}
-                    {ts.status === "stopped"  && <WifiOff    size={14} className="text-gray-500" />}
-                    {ts.status === "connecting" && <Loader2  size={14} className="text-purple-400 animate-spin" />}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

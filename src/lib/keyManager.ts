@@ -1,5 +1,6 @@
 // ============================================================
-// API Base — Wispbyte backend (change this if your IP/port changes)
+// API Base — all /api/* calls go through our own Cloudflare Worker,
+// which proxies them to the Wispbyte backend (see worker.js).
 // ============================================================
 const API_BASE = "";
 
@@ -114,6 +115,7 @@ export async function validateKey(toolId: ToolId, key: string): Promise<Validate
 }
 
 export type LiveTokenInfo = {
+  tid?: string;
   status: string;
   username?: string;
   userId?: string;
@@ -123,6 +125,7 @@ export type LiveTokenInfo = {
   error?: string;
   tokenPreview?: string;
   startedAt?: number;
+  settings?: Record<string, unknown>;
 };
 
 export async function botStartToken(
@@ -163,6 +166,69 @@ export async function botStopToken(
     return { ok: false, error: String(e) };
   }
 }
+
+export async function updateTokenSettings(
+  key: string,
+  tid: string,
+  settings: Record<string, unknown>
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/token/update-settings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tid, settings, keyRef: key, apiSecret: key }),
+    });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+// Admin-only variants: the admin dashboard only ever has a tid (never the raw
+// token), so these skip the `tokens` field entirely and target by tid.
+export async function adminStopWorker(adminPass: string, tid: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/token/stop`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Secret": adminPass },
+      body: JSON.stringify({ tids: [tid] }),
+    });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function adminRemoveWorker(adminPass: string, tid: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/token/remove`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Secret": adminPass },
+      body: JSON.stringify({ tid }),
+    });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function removeToken(
+  key: string,
+  token: string,
+  tid?: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/token/remove`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ keyRef: key, token, tid, apiSecret: key }),
+    });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
 export async function getMyTokens(key: string): Promise<{ ok: boolean; tokens?: LiveTokenInfo[]; error?: string }> {
   try {
     // Backend uses GET /api/my-tokens?apiSecret=...
@@ -178,7 +244,9 @@ export async function getBotStatus(adminPass: string): Promise<{ ok: boolean; to
     const res = await fetch(`${API_BASE}/api/status`, {
       headers: { "X-API-Secret": adminPass },
     });
-    return await res.json();
+    const data = await res.json();
+    // Backend returns { ok, workers: [...] } — map it onto the `tokens` shape this app expects
+    return { ok: data.ok, tokens: data.workers ?? data.tokens ?? [], error: data.error };
   } catch (e) {
     return { ok: false, error: String(e) };
   }
@@ -248,6 +316,30 @@ export async function boostTokens(
 export async function getJoinHistory(adminPass: string): Promise<{ ok: boolean; history?: unknown[]; error?: string }> {
   try {
     const res = await fetch(`${API_BASE}/api/joins/history`, {
+      headers: { "X-API-Secret": adminPass },
+    });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export type ActivityEntry = {
+  ts: number;
+  event: string;
+  keyRef: string;
+  label: string;
+  ip: string;
+  country: string;
+  details: Record<string, unknown>;
+};
+
+export async function getActivity(
+  adminPass: string,
+  limit = 300
+): Promise<{ ok: boolean; entries?: ActivityEntry[]; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/activity?limit=${limit}`, {
       headers: { "X-API-Secret": adminPass },
     });
     return await res.json();
