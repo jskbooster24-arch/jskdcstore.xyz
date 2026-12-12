@@ -1,52 +1,22 @@
 import { useState, useEffect, useCallback } from "react";
 import {
-  Shield, Key, Copy, Trash2, Plus, Eye, EyeOff,
-  Check, Lock, RefreshCw, LogOut, Settings, Wifi,
-  Clock, Loader2, Server, Activity,
-  Hash, CheckCircle, XCircle, Zap, AlertTriangle, User,
-  StopCircle, ListTree, Globe2,
+  Shield, Copy, Trash2, Plus, Eye, EyeOff,
+  Check, Lock, RefreshCw, LogOut, Settings,
+  Loader2, Server, Activity,
+  Hash, CheckCircle, XCircle, AlertTriangle, User,
+  StopCircle, ListTree, Globe2, Wallet, Users, Crown, Minus,
 } from "lucide-react";
+import { useAuth } from "@/lib/auth";
 import {
-  checkAdminPassword, setAdminPassword, getAllEntries,
-  createKey, deleteKey, deleteExpiredKeys, isKeyExpired, getBotStatus, getJoinHistory,
-  adminStopWorker, adminRemoveWorker, getActivity,
-  TOOL_LABELS, EXPIRY_LABELS,
-  type ToolId, type KeyEntry, type ActivityEntry,
+  getBotStatus, getJoinHistory, adminStopWorker, adminRemoveWorker, getActivity,
+  listUsers, createUser, patchUser, deleteUser, setUserCredits, getCreditCosts,
+  TOOL_LABELS, TOOL_IDS,
+  type ActivityEntry, type Account, type CreditCosts, type ToolId,
 } from "@/lib/keyManager";
-
-const TOOL_IDS: ToolId[] = ["mass-dm", "token-checker", "onliner", "server-joiner", "booster", "admin"];
-const EXPIRY_OPTIONS = [-1, 1, 6, 12, 24, 72, 168, 720];
 
 function avatarUrl(id: string, avatar: string | null) {
   if (!avatar) return `https://cdn.discordapp.com/embed/avatars/${Number(BigInt(id) % 6n)}.png`;
   return `https://cdn.discordapp.com/avatars/${id}/${avatar}.${avatar.startsWith("a_") ? "gif" : "png"}?size=64`;
-}
-
-function formatExpiry(entry: KeyEntry): { label: string; expired: boolean; warn: boolean } {
-  if (!entry.isActive) return { label: "Disabled", expired: true, warn: false };
-  if (!entry.expiresAt) return { label: "Never expires", expired: false, warn: false };
-  const diff = entry.expiresAt - Date.now();
-  if (diff <= 0) return { label: "Expired", expired: true, warn: false };
-  const h = Math.floor(diff / 3600000);
-  const m = Math.floor((diff % 3600000) / 60000);
-  const warn = h < 6;
-  if (h >= 24) return { label: `${Math.floor(h / 24)}d ${h % 24}h left`, expired: false, warn };
-  if (h > 0)   return { label: `${h}h ${m}m left`, expired: false, warn };
-  return { label: `${m}m left`, expired: false, warn: true };
-}
-
-function sortKeys(entries: KeyEntry[]): KeyEntry[] {
-  const active   = entries.filter((e) => !isKeyExpired(e));
-  const expired  = entries.filter((e) => isKeyExpired(e));
-
-  active.sort((a, b) => {
-    if (!a.expiresAt && !b.expiresAt) return b.createdAt - a.createdAt;
-    if (!a.expiresAt) return -1;
-    if (!b.expiresAt) return 1;
-    return b.expiresAt - a.expiresAt;
-  });
-  expired.sort((a, b) => (b.expiresAt ?? 0) - (a.expiresAt ?? 0));
-  return [...active, ...expired];
 }
 
 type BotToken = {
@@ -61,82 +31,171 @@ type JoinEntry = {
   results: { token: string; success: boolean; guild?: string; error?: string }[];
 };
 
+const STATUS_COLORS: Record<string, string> = {
+  online: "#23d160", idle: "#f5a623", dnd: "#ed4245", invisible: "#747f8d", connected: "#23d160",
+};
+
 export default function Admin() {
-  const [authed,          setAuthed]          = useState(false);
-  const [adminPass,       setAdminPassState]   = useState("");
-  const [passInput,       setPassInput]        = useState("");
-  const [showPass,        setShowPass]         = useState(false);
-  const [passError,       setPassError]        = useState("");
-  const [loggingIn,       setLoggingIn]        = useState(false);
-  const [entries,         setEntries]          = useState<Record<ToolId, KeyEntry[]>>({
-    "mass-dm": [], "token-checker": [], onliner: [], "server-joiner": [], booster: [], admin: [],
-  });
-  const [loading,         setLoading]          = useState(false);
-  const [copied,          setCopied]           = useState<string | null>(null);
-  const [newPass,         setNewPass]          = useState("");
-  const [newPassConfirm,  setNewPassConfirm]   = useState("");
-  const [passMsg,         setPassMsg]          = useState("");
-  const [activeTab,       setActiveTab]        = useState<ToolId | "bot-status" | "join-history" | "activity" | "settings">("mass-dm");
-  const [botBusyTid,      setBotBusyTid]       = useState<string | null>(null);
-  const [activityEntries, setActivityEntries]  = useState<ActivityEntry[]>([]);
-  const [activityLoading, setActivityLoading]  = useState(false);
-  const [selectedExpiry,  setSelectedExpiry]   = useState<number>(-1);
-  const [labelInput,      setLabelInput]       = useState("");
-  const [creating,        setCreating]         = useState(false);
-  const [botTokens,       setBotTokens]        = useState<BotToken[]>([]);
-  const [botLoading,      setBotLoading]       = useState(false);
-  const [joinHistory,     setJoinHistory]      = useState<JoinEntry[]>([]);
-  const [joinLoading,     setJoinLoading]      = useState(false);
-  const [cleanupMsg,      setCleanupMsg]       = useState("");
-  const [cleaning,        setCleaning]         = useState(false);
+  const { user, loading: authLoading, login, logout, changePassword } = useAuth();
 
-  const refreshAll = useCallback(async (pass: string) => {
-    setLoading(true);
-    const updated = await getAllEntries(pass);
-    setEntries(updated);
-    setLoading(false);
+  const [loginUser,  setLoginUser]  = useState("");
+  const [loginPass,  setLoginPass]  = useState("");
+  const [showPass,   setShowPass]   = useState(false);
+  const [loginError, setLoginError] = useState("");
+  const [loggingIn,  setLoggingIn]  = useState(false);
+
+  const [activeTab, setActiveTab] = useState<"users" | "bot-status" | "join-history" | "activity" | "settings">("users");
+
+  // Users & Credits
+  const [accounts,     setAccounts]     = useState<Account[]>([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [newUsername,  setNewUsername]  = useState("");
+  const [newPassword,  setNewPassword]  = useState("");
+  const [newCredits,   setNewCredits]   = useState("0");
+  const [newAccess,    setNewAccess]    = useState<Set<ToolId>>(new Set(TOOL_IDS));
+  const [creating,     setCreating]     = useState(false);
+  const [createdReveal, setCreatedReveal] = useState<{ username: string; password: string } | null>(null);
+  const [creditInputs,  setCreditInputs]  = useState<Record<string, string>>({});
+  const [busyUserId,    setBusyUserId]    = useState<string | null>(null);
+
+  // Bot server
+  const [botBusyTid, setBotBusyTid] = useState<string | null>(null);
+  const [botTokens,  setBotTokens]  = useState<BotToken[]>([]);
+  const [botLoading, setBotLoading] = useState(false);
+
+  // Join history
+  const [joinHistory, setJoinHistory] = useState<JoinEntry[]>([]);
+  const [joinLoading, setJoinLoading] = useState(false);
+
+  // Activity log
+  const [activityEntries, setActivityEntries] = useState<ActivityEntry[]>([]);
+  const [activityLoading, setActivityLoading] = useState(false);
+
+  // Settings
+  const [oldPass, setOldPass] = useState("");
+  const [newPass1, setNewPass1] = useState("");
+  const [newPass2, setNewPass2] = useState("");
+  const [passMsg, setPassMsg] = useState("");
+  const [costs, setCosts] = useState<CreditCosts | null>(null);
+
+  const loadUsers = useCallback(async () => {
+    setUsersLoading(true);
+    const res = await listUsers("");
+    if (res.ok && res.users) setAccounts(res.users);
+    setUsersLoading(false);
   }, []);
-
-  useEffect(() => { if (authed) void refreshAll(adminPass); }, [authed, adminPass, refreshAll]);
 
   const loadBotStatus = useCallback(async () => {
     setBotLoading(true);
-    const res = await getBotStatus(adminPass);
+    const res = await getBotStatus("");
     if (res.ok && res.tokens) setBotTokens(res.tokens as BotToken[]);
     setBotLoading(false);
-  }, [adminPass]);
+  }, []);
 
   const loadJoinHistory = useCallback(async () => {
     setJoinLoading(true);
-    const res = await getJoinHistory(adminPass);
+    const res = await getJoinHistory("");
     if (res.ok && res.history) setJoinHistory(res.history as JoinEntry[]);
     setJoinLoading(false);
-  }, [adminPass]);
+  }, []);
 
   const loadActivity = useCallback(async () => {
     setActivityLoading(true);
-    const res = await getActivity(adminPass, 400);
+    const res = await getActivity("", 400);
     if (res.ok && res.entries) setActivityEntries(res.entries);
     setActivityLoading(false);
-  }, [adminPass]);
+  }, []);
+
+  const loadCosts = useCallback(async () => {
+    const res = await getCreditCosts("");
+    if (res.ok && res.costs) setCosts(res.costs);
+  }, []);
+
+  const isOwner = !!user?.isAdmin;
 
   useEffect(() => {
-    if (authed && activeTab === "bot-status")   void loadBotStatus();
-    if (authed && activeTab === "join-history") void loadJoinHistory();
-    if (authed && activeTab === "activity")     void loadActivity();
-  }, [authed, activeTab, loadBotStatus, loadJoinHistory, loadActivity]);
+    if (!isOwner) return;
+    if (activeTab === "users")        void loadUsers();
+    if (activeTab === "bot-status")   void loadBotStatus();
+    if (activeTab === "join-history") void loadJoinHistory();
+    if (activeTab === "activity")     void loadActivity();
+    if (activeTab === "settings")     void loadCosts();
+  }, [isOwner, activeTab, loadUsers, loadBotStatus, loadJoinHistory, loadActivity, loadCosts]);
 
-  // Keep Bot Server tab live while it's open — new tokens / reconnects show up without clicking Refresh
   useEffect(() => {
-    if (!authed || activeTab !== "bot-status") return;
+    if (!isOwner || activeTab !== "bot-status") return;
     const id = setInterval(() => void loadBotStatus(), 10000);
     return () => clearInterval(id);
-  }, [authed, activeTab, loadBotStatus]);
+  }, [isOwner, activeTab, loadBotStatus]);
+
+  const handleLogin = async () => {
+    setLoggingIn(true); setLoginError("");
+    const res = await login(loginUser.trim(), loginPass);
+    setLoggingIn(false);
+    if (!res.ok) setLoginError(res.error || "Wrong username or password.");
+  };
+
+  const handleCopy = (text: string) => navigator.clipboard.writeText(text);
+
+  const handleCreateAccount = async () => {
+    setCreating(true);
+    const res = await createUser("", {
+      username: newUsername.trim() || undefined,
+      password: newPassword.trim() || undefined,
+      credits: parseFloat(newCredits) || 0,
+      toolAccess: newAccess.size === TOOL_IDS.length ? "all" : Array.from(newAccess),
+    });
+    setCreating(false);
+    if (res.ok && res.user && res.password) {
+      setCreatedReveal({ username: res.user.username, password: res.password });
+      setAccounts((prev) => [res.user as Account, ...prev]);
+      setNewUsername(""); setNewPassword(""); setNewCredits("0"); setNewAccess(new Set(TOOL_IDS));
+    }
+  };
+
+  const handleCreditAction = async (uid: string, mode: "add" | "set") => {
+    const raw = creditInputs[uid];
+    const amount = parseFloat(raw);
+    if (isNaN(amount)) return;
+    setBusyUserId(uid);
+    const res = await setUserCredits("", uid, amount, mode);
+    if (res.ok && res.credits !== undefined) {
+      setAccounts((prev) => prev.map((a) => (a.id === uid ? { ...a, credits: res.credits as number } : a)));
+      setCreditInputs((prev) => ({ ...prev, [uid]: "" }));
+    }
+    setBusyUserId(null);
+  };
+
+  const toggleToolAccess = async (acct: Account, tool: ToolId) => {
+    const current = acct.toolAccess === "all" ? [...TOOL_IDS] : [...acct.toolAccess];
+    const idx = current.indexOf(tool);
+    if (idx >= 0) current.splice(idx, 1); else current.push(tool);
+    const nextAccess = current.length === TOOL_IDS.length ? "all" : current;
+    setBusyUserId(acct.id);
+    const res = await patchUser("", acct.id, { toolAccess: nextAccess });
+    if (res.ok) setAccounts((prev) => prev.map((a) => (a.id === acct.id ? { ...a, toolAccess: nextAccess } : a)));
+    setBusyUserId(null);
+  };
+
+  const toggleAdmin = async (acct: Account) => {
+    setBusyUserId(acct.id);
+    const res = await patchUser("", acct.id, { isAdmin: !acct.isAdmin });
+    if (res.ok) setAccounts((prev) => prev.map((a) => (a.id === acct.id ? { ...a, isAdmin: !a.isAdmin } : a)));
+    setBusyUserId(null);
+  };
+
+  const handleDeleteAccount = async (acct: Account) => {
+    if (!confirm(`Delete the account "${acct.username}"? This can't be undone.`)) return;
+    setBusyUserId(acct.id);
+    const res = await deleteUser("", acct.id);
+    if (res.ok) setAccounts((prev) => prev.filter((a) => a.id !== acct.id));
+    setBusyUserId(null);
+  };
 
   const handleBotStop = async (bt: BotToken) => {
     if (!bt.tid) return;
     setBotBusyTid(bt.tid);
-    await adminStopWorker(adminPass, bt.tid);
+    await adminStopWorker("", bt.tid);
     await loadBotStatus();
     setBotBusyTid(null);
   };
@@ -145,65 +204,31 @@ export default function Admin() {
     if (!bt.tid) return;
     if (!confirm(`Remove ${bt.username ?? "this account"} from the bot server completely?`)) return;
     setBotBusyTid(bt.tid);
-    await adminRemoveWorker(adminPass, bt.tid);
+    await adminRemoveWorker("", bt.tid);
     await loadBotStatus();
     setBotBusyTid(null);
   };
 
-  const handleLogin = async () => {
-    setLoggingIn(true); setPassError("");
-    const ok = await checkAdminPassword(passInput);
-    setLoggingIn(false);
-    if (ok) { setAdminPassState(passInput); setAuthed(true); }
-    else setPassError("Wrong password.");
-  };
-
-  const handleCopy = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopied(text);
-    setTimeout(() => setCopied(null), 1500);
-  };
-
-  const handleCreate = async (toolId: ToolId) => {
-    setCreating(true);
-    const entry = await createKey(toolId, selectedExpiry, adminPass, labelInput.trim());
-    if (entry && entry.id) {
-      setEntries((prev) => ({ ...prev, [toolId]: [entry, ...prev[toolId]] }));
-      setLabelInput("");
-    }
-    setCreating(false);
-  };
-
-  const handleDelete = async (id: number, toolId: ToolId) => {
-    const ok = await deleteKey(id, adminPass);
-    if (ok) setEntries((prev) => ({ ...prev, [toolId]: prev[toolId].filter((e) => e.id !== id) }));
-  };
-
-  const handleCleanupExpired = async () => {
-    setCleaning(true); setCleanupMsg("");
-    const res = await deleteExpiredKeys(adminPass);
-    if (res.success) {
-      setCleanupMsg(`Deleted ${res.deleted} expired key${res.deleted !== 1 ? "s" : ""}.`);
-      await refreshAll(adminPass);
-    } else {
-      setCleanupMsg("Failed to delete expired keys.");
-    }
-    setCleaning(false);
-    setTimeout(() => setCleanupMsg(""), 3000);
-  };
-
-  const handleChangePass = async () => {
-    if (newPass !== newPassConfirm) { setPassMsg("Passwords don't match."); return; }
-    if (newPass.length < 6) { setPassMsg("Password must be at least 6 characters."); return; }
-    const result = await setAdminPassword(adminPass, newPass);
-    if (result.success) {
-      setAdminPassState(newPass);
+  const handleChangePassword = async () => {
+    setPassMsg("");
+    if (newPass1 !== newPass2) { setPassMsg("Passwords don't match."); return; }
+    if (newPass1.length < 6) { setPassMsg("Password must be at least 6 characters."); return; }
+    const res = await changePassword(oldPass, newPass1);
+    if (res.ok) {
       setPassMsg("Password changed successfully!");
-      setNewPass(""); setNewPassConfirm("");
-    } else { setPassMsg(result.error ?? "Failed to change password."); }
+      setOldPass(""); setNewPass1(""); setNewPass2("");
+    } else {
+      setPassMsg(res.error || "Failed to change password.");
+    }
   };
 
-  if (!authed) {
+  // ── Loading ──────────────────────────────────────────────
+  if (authLoading) {
+    return <div className="pt-16 min-h-screen flex items-center justify-center"><Loader2 size={28} className="text-purple-400 animate-spin" /></div>;
+  }
+
+  // ── Not logged in ────────────────────────────────────────
+  if (!user) {
     return (
       <div className="pt-16 min-h-screen flex items-center justify-center px-4">
         <div className="w-full max-w-sm">
@@ -211,64 +236,68 @@ export default function Admin() {
             <div className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4 gradient-purple">
               <Shield size={28} className="text-white" />
             </div>
-            <h2 className="text-2xl font-black text-white mb-1">Admin Panel</h2>
-            <p className="text-gray-400 text-sm">Enter admin password to continue</p>
+            <h2 className="text-2xl font-black text-white mb-1">Owner Panel</h2>
+            <p className="text-gray-400 text-sm">Sign in with your owner account to continue</p>
           </div>
           <div className="card-dark rounded-2xl p-6 space-y-4">
+            <input value={loginUser} onChange={(e) => setLoginUser(e.target.value)}
+              placeholder="Username (owner)"
+              className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-gray-600 outline-none"
+              style={{ background: "rgba(179,26,255,0.07)", border: "1px solid rgba(179,26,255,0.2)" }} />
             <div className="relative">
-              <input type={showPass ? "text" : "password"} value={passInput}
-                onChange={(e) => setPassInput(e.target.value)}
+              <input type={showPass ? "text" : "password"} value={loginPass}
+                onChange={(e) => setLoginPass(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleLogin()}
-                placeholder="Admin password"
+                placeholder="Password"
                 className="w-full px-4 py-3 pr-12 rounded-xl text-sm text-white placeholder-gray-600 outline-none"
-                style={{ background: "rgba(179,26,255,0.07)", border: `1px solid ${passError ? "rgba(239,68,68,0.5)" : "rgba(179,26,255,0.2)"}` }} />
+                style={{ background: "rgba(179,26,255,0.07)", border: `1px solid ${loginError ? "rgba(239,68,68,0.5)" : "rgba(179,26,255,0.2)"}` }} />
               <button type="button" onClick={() => setShowPass(!showPass)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300">
                 {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
-            {passError && <p className="text-red-400 text-xs">{passError}</p>}
-            <button onClick={handleLogin} disabled={loggingIn || !passInput}
+            {loginError && <p className="text-red-400 text-xs">{loginError}</p>}
+            <button onClick={handleLogin} disabled={loggingIn || !loginUser || !loginPass}
               className="w-full flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-bold text-white gradient-purple glow-btn transition-all hover:scale-105 disabled:opacity-40">
               {loggingIn ? <Loader2 size={16} className="animate-spin" /> : <Lock size={16} />}
               {loggingIn ? "Verifying..." : "Login"}
             </button>
+            <p className="text-center text-gray-600 text-xs">
+              First time? Username is <code className="text-purple-300">owner</code>, password is your backend's <code className="text-purple-300">API_SECRET</code>.
+            </p>
           </div>
         </div>
       </div>
     );
   }
 
-  const currentToolId     = TOOL_IDS.includes(activeTab as ToolId) ? (activeTab as ToolId) : null;
-  const rawEntries        = currentToolId ? entries[currentToolId] : [];
-  const sortedEntries     = sortKeys(rawEntries);
-  const activeCount       = rawEntries.filter((e) => !isKeyExpired(e)).length;
-  const expiredCount      = rawEntries.filter((e) => isKeyExpired(e)).length;
+  // ── Logged in, not an owner ──────────────────────────────
+  if (!isOwner) {
+    return (
+      <div className="pt-16 min-h-screen flex items-center justify-center px-4 text-center">
+        <div>
+          <AlertTriangle size={40} className="text-yellow-400 mx-auto mb-3" />
+          <h2 className="text-xl font-bold text-white mb-2">Not an Owner Account</h2>
+          <p className="text-gray-400 text-sm mb-4">You're signed in as {user.username}, which doesn't have owner access.</p>
+          <button onClick={() => void logout()} className="px-4 py-2 rounded-xl text-sm text-gray-300 hover:text-white"
+            style={{ background: "rgba(255,255,255,0.06)" }}>Logout</button>
+        </div>
+      </div>
+    );
+  }
 
-  const STATUS_COLORS: Record<string, string> = {
-    online: "#23d160", idle: "#f5a623", dnd: "#ed4245", invisible: "#747f8d", connected: "#23d160",
-  };
-
-  const toolIcons: Record<string, React.ReactNode> = {
-    "mass-dm":       <Key size={13} />,
-    "token-checker": <Key size={13} />,
-    onliner:         <Wifi size={13} />,
-    "server-joiner": <Server size={13} />,
-    booster:         <Zap size={13} />,
-    admin:           <Shield size={13} />,
-  };
-
+  // ── Owner panel ───────────────────────────────────────────
   return (
     <div className="pt-16 min-h-screen">
       <div className="hero-bg py-10 px-4">
         <div className="max-w-6xl mx-auto flex items-center justify-between flex-wrap gap-4">
           <div>
             <h1 className="text-3xl font-black text-white flex items-center gap-3">
-              <Shield size={28} className="text-purple-400" /> Admin Panel
+              <Shield size={28} className="text-purple-400" /> Owner Panel
             </h1>
-            <p className="text-gray-400 text-sm mt-1">Manage keys, bot server, and join history</p>
+            <p className="text-gray-400 text-sm mt-1">Accounts, credits, bot server, and activity — all in one place</p>
           </div>
-          <button onClick={() => setAuthed(false)}
+          <button onClick={() => void logout()}
             className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm text-gray-400 hover:text-red-400 transition-colors"
             style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}>
             <LogOut size={14} /> Logout
@@ -279,13 +308,10 @@ export default function Admin() {
       <div className="max-w-6xl mx-auto px-4 py-8">
         {/* Tabs */}
         <div className="flex gap-1 flex-wrap mb-8 p-1 rounded-xl" style={{ background: "rgba(179,26,255,0.06)", border: "1px solid rgba(179,26,255,0.12)" }}>
-          {TOOL_IDS.map((tid) => (
-            <button key={tid} onClick={() => setActiveTab(tid)}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${activeTab === tid ? "gradient-purple text-white" : "text-gray-400 hover:text-white"}`}>
-              {toolIcons[tid]} {TOOL_LABELS[tid]}
-              <span className="ml-1 text-xs opacity-60">({entries[tid].filter((e) => !isKeyExpired(e)).length})</span>
-            </button>
-          ))}
+          <button onClick={() => setActiveTab("users")}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${activeTab === "users" ? "gradient-purple text-white" : "text-gray-400 hover:text-white"}`}>
+            <Users size={13} /> Users & Credits <span className="ml-1 text-xs opacity-60">({accounts.length})</span>
+          </button>
           <button onClick={() => setActiveTab("bot-status")}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${activeTab === "bot-status" ? "gradient-purple text-white" : "text-gray-400 hover:text-white"}`}>
             <Server size={13} /> Bot Server
@@ -304,112 +330,143 @@ export default function Admin() {
           </button>
         </div>
 
-        {/* ── KEY MANAGEMENT TABS ── */}
-        {currentToolId && (
+        {/* ── USERS & CREDITS ── */}
+        {activeTab === "users" && (
           <div className="space-y-6">
-            {/* Header */}
             <div className="flex items-start justify-between flex-wrap gap-3">
               <div>
-                <h2 className="text-xl font-bold text-white">
-                  {TOOL_LABELS[currentToolId]} — Keys
-                </h2>
-                <p className="text-gray-500 text-sm mt-0.5">
-                  <span className="text-green-400 font-semibold">{activeCount} active</span>
-                  {expiredCount > 0 && <span className="text-red-400 font-semibold ml-2">{expiredCount} expired</span>}
-                </p>
-                {currentToolId === "admin" && (
-                  <p className="text-purple-300 text-xs mt-1">Admin keys unlock ALL tools — give these only to trusted users.</p>
-                )}
+                <h2 className="text-xl font-bold text-white">Users & Credits</h2>
+                <p className="text-gray-500 text-sm mt-0.5">$1 = 1 credit. Create accounts, grant tool access, and top up balances.</p>
+              </div>
+              <button onClick={loadUsers} disabled={usersLoading}
+                className="p-2 rounded-xl text-gray-400 hover:text-white transition-colors"
+                style={{ background: "rgba(179,26,255,0.08)", border: "1px solid rgba(179,26,255,0.15)" }}>
+                <RefreshCw size={15} className={usersLoading ? "animate-spin" : ""} />
+              </button>
+            </div>
+
+            {/* Create account */}
+            <div className="card-dark rounded-2xl p-5 space-y-3" style={{ border: "1px solid rgba(179,26,255,0.2)" }}>
+              <h3 className="text-white font-bold text-sm flex items-center gap-2"><Plus size={14} className="text-purple-400" /> Create New Account</h3>
+              <div className="flex items-center gap-3 flex-wrap">
+                <input value={newUsername} onChange={(e) => setNewUsername(e.target.value)}
+                  placeholder="Username (blank = auto-generate)"
+                  className="flex-1 min-w-[180px] px-3 py-2 rounded-xl text-sm text-white placeholder-gray-600 outline-none"
+                  style={{ background: "rgba(179,26,255,0.07)", border: "1px solid rgba(179,26,255,0.2)" }} />
+                <input value={newPassword} onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Password (blank = auto-generate)"
+                  className="flex-1 min-w-[180px] px-3 py-2 rounded-xl text-sm text-white placeholder-gray-600 outline-none"
+                  style={{ background: "rgba(179,26,255,0.07)", border: "1px solid rgba(179,26,255,0.2)" }} />
+                <input value={newCredits} onChange={(e) => setNewCredits(e.target.value)} type="number" step="0.01"
+                  placeholder="Starting credits"
+                  className="w-36 px-3 py-2 rounded-xl text-sm text-white placeholder-gray-600 outline-none"
+                  style={{ background: "rgba(179,26,255,0.07)", border: "1px solid rgba(179,26,255,0.2)" }} />
               </div>
               <div className="flex items-center gap-2 flex-wrap">
-                {expiredCount > 0 && (
-                  <button onClick={handleCleanupExpired} disabled={cleaning}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-red-400 hover:text-red-300 transition-colors"
-                    style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.2)" }}>
-                    {cleaning ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
-                    Delete All Expired
+                <span className="text-xs text-gray-500 mr-1">Tool access:</span>
+                {TOOL_IDS.map((tid) => (
+                  <button key={tid} type="button" onClick={() => {
+                    setNewAccess((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(tid)) next.delete(tid); else next.add(tid);
+                      return next;
+                    });
+                  }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${newAccess.has(tid) ? "text-white gradient-purple" : "text-gray-400"}`}
+                    style={!newAccess.has(tid) ? { background: "rgba(179,26,255,0.06)", border: "1px solid rgba(179,26,255,0.15)" } : {}}>
+                    {TOOL_LABELS[tid]}
                   </button>
-                )}
-                {cleanupMsg && <span className="text-xs text-green-400">{cleanupMsg}</span>}
-                <button onClick={() => refreshAll(adminPass)} disabled={loading}
-                  className="p-2 rounded-xl text-gray-400 hover:text-white transition-colors"
-                  style={{ background: "rgba(179,26,255,0.08)", border: "1px solid rgba(179,26,255,0.15)" }}>
-                  <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
-                </button>
+                ))}
               </div>
-            </div>
+              <button onClick={handleCreateAccount} disabled={creating}
+                className="flex items-center gap-2 px-5 py-2 rounded-xl text-sm font-bold text-white gradient-purple glow-btn transition-all hover:scale-105 disabled:opacity-40">
+                {creating ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+                {creating ? "Creating..." : "Create Account"}
+              </button>
 
-            {/* Create Key */}
-            <div className="card-dark rounded-2xl p-5 space-y-3" style={{ border: "1px solid rgba(179,26,255,0.2)" }}>
-              <h3 className="text-white font-bold text-sm flex items-center gap-2"><Plus size={14} className="text-purple-400" /> Create New Key</h3>
-              <div className="flex items-center gap-3 flex-wrap">
-                <input
-                  value={labelInput}
-                  onChange={(e) => setLabelInput(e.target.value)}
-                  placeholder="Key label (e.g. John's key)"
-                  maxLength={60}
-                  className="flex-1 min-w-[160px] px-3 py-2 rounded-xl text-sm text-white placeholder-gray-600 outline-none"
-                  style={{ background: "rgba(179,26,255,0.07)", border: "1px solid rgba(179,26,255,0.2)" }}
-                />
-                <select value={selectedExpiry} onChange={(e) => setSelectedExpiry(Number(e.target.value))}
-                  className="px-3 py-2 rounded-xl text-sm text-white outline-none"
-                  style={{ background: "rgba(179,26,255,0.1)", border: "1px solid rgba(179,26,255,0.2)" }}>
-                  {EXPIRY_OPTIONS.map((h) => (
-                    <option key={h} value={h}>{EXPIRY_LABELS[h]}</option>
-                  ))}
-                </select>
-                <button onClick={() => handleCreate(currentToolId)} disabled={creating}
-                  className="flex items-center gap-2 px-5 py-2 rounded-xl text-sm font-bold text-white gradient-purple glow-btn transition-all hover:scale-105 disabled:opacity-40">
-                  {creating ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                  {creating ? "Creating..." : "Create Key"}
-                </button>
-              </div>
-            </div>
-
-            {/* Key List */}
-            <div className="space-y-3">
-              {loading && sortedEntries.length === 0 ? (
-                <div className="flex items-center justify-center py-12">
-                  <Loader2 size={24} className="text-purple-400 animate-spin" />
+              {createdReveal && (
+                <div className="rounded-xl p-4 mt-2 flex items-center justify-between flex-wrap gap-2" style={{ background: "rgba(34,197,94,0.08)", border: "1px solid rgba(34,197,94,0.25)" }}>
+                  <div className="text-sm">
+                    <p className="text-green-300 font-semibold">Account created — copy this now, the password won't be shown again:</p>
+                    <p className="font-mono text-white mt-1">
+                      {createdReveal.username} <span className="text-gray-500">/</span> {createdReveal.password}
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button onClick={() => handleCopy(`${createdReveal.username} / ${createdReveal.password}`)}
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-white gradient-purple"><Copy size={12} /> Copy</button>
+                    <button onClick={() => setCreatedReveal(null)} className="px-3 py-1.5 rounded-lg text-xs text-gray-400 hover:text-white">Dismiss</button>
+                  </div>
                 </div>
-              ) : sortedEntries.length === 0 ? (
+              )}
+            </div>
+
+            {/* Account list */}
+            <div className="space-y-3">
+              {usersLoading && accounts.length === 0 ? (
+                <div className="flex items-center justify-center py-12"><Loader2 size={24} className="text-purple-400 animate-spin" /></div>
+              ) : accounts.length === 0 ? (
                 <div className="text-center py-12">
-                  <Key size={40} className="text-gray-700 mx-auto mb-3" />
-                  <p className="text-gray-500">No keys yet. Create one above.</p>
+                  <Users size={40} className="text-gray-700 mx-auto mb-3" />
+                  <p className="text-gray-500">No accounts yet. Create one above.</p>
                 </div>
               ) : (
-                <>
-                  {/* Divider between active and expired */}
-                  {expiredCount > 0 && activeCount > 0 && (
-                    (() => {
-                      const expiredStartIdx = activeCount;
-                      return sortedEntries.map((entry, idx) => {
-                        const expired = isKeyExpired(entry);
-                        const expiry  = formatExpiry(entry);
-                        const isFirstExpired = idx === expiredStartIdx;
+                accounts.map((acct) => (
+                  <div key={acct.id} className="card-dark rounded-2xl p-4 space-y-3" style={{ border: "1px solid rgba(179,26,255,0.15)" }}>
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-white font-bold truncate">{acct.username}</span>
+                        {acct.isAdmin && <span className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full text-yellow-300" style={{ background: "rgba(245,166,35,0.12)" }}><Crown size={10} /> Owner</span>}
+                        {acct.discordId && <span className="text-[11px] px-2 py-0.5 rounded-full text-[#5865F2]" style={{ background: "rgba(88,101,242,0.12)" }}>Discord</span>}
+                        {acct.googleId && <span className="text-[11px] px-2 py-0.5 rounded-full text-blue-300" style={{ background: "rgba(66,133,244,0.12)" }}>Google</span>}
+                        <span className="flex items-center gap-1 text-yellow-300 text-xs font-semibold"><Wallet size={11} /> {acct.credits.toFixed(2)}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button onClick={() => toggleAdmin(acct)} disabled={busyUserId === acct.id}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-gray-300 hover:text-white disabled:opacity-40"
+                          style={{ background: "rgba(245,166,35,0.1)", border: "1px solid rgba(245,166,35,0.25)" }}>
+                          <Crown size={11} /> {acct.isAdmin ? "Remove Owner" : "Make Owner"}
+                        </button>
+                        <button onClick={() => handleDeleteAccount(acct)} disabled={busyUserId === acct.id}
+                          className="p-1.5 text-gray-600 hover:text-red-400 transition-colors rounded-lg hover:bg-red-400/10">
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs text-gray-500 mr-1">Access:</span>
+                      {TOOL_IDS.map((tid) => {
+                        const has = acct.toolAccess === "all" || acct.toolAccess.includes(tid);
                         return (
-                          <div key={entry.id}>
-                            {isFirstExpired && (
-                              <div className="flex items-center gap-3 my-2">
-                                <div className="flex-1 h-px" style={{ background: "rgba(239,68,68,0.2)" }} />
-                                <span className="text-xs text-red-400 font-semibold flex items-center gap-1">
-                                  <AlertTriangle size={11} /> Expired Keys
-                                </span>
-                                <div className="flex-1 h-px" style={{ background: "rgba(239,68,68,0.2)" }} />
-                              </div>
-                            )}
-                            <KeyRow entry={entry} expired={expired} expiry={expiry} copied={copied} onCopy={handleCopy} onDelete={() => handleDelete(entry.id, currentToolId)} />
-                          </div>
+                          <button key={tid} onClick={() => toggleToolAccess(acct, tid)} disabled={busyUserId === acct.id}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors disabled:opacity-40 ${has ? "text-white gradient-purple" : "text-gray-500"}`}
+                            style={!has ? { background: "rgba(179,26,255,0.05)", border: "1px solid rgba(179,26,255,0.12)" } : {}}>
+                            {TOOL_LABELS[tid]}
+                          </button>
                         );
-                      });
-                    })()
-                  )}
-                  {!(expiredCount > 0 && activeCount > 0) && sortedEntries.map((entry) => {
-                    const expired = isKeyExpired(entry);
-                    const expiry  = formatExpiry(entry);
-                    return <KeyRow key={entry.id} entry={entry} expired={expired} expiry={expiry} copied={copied} onCopy={handleCopy} onDelete={() => handleDelete(entry.id, currentToolId)} />;
-                  })}
-                </>
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input value={creditInputs[acct.id] ?? ""} onChange={(e) => setCreditInputs((prev) => ({ ...prev, [acct.id]: e.target.value }))}
+                        type="number" step="0.01" placeholder="Amount"
+                        className="w-32 px-3 py-1.5 rounded-lg text-xs text-white placeholder-gray-600 outline-none"
+                        style={{ background: "rgba(179,26,255,0.07)", border: "1px solid rgba(179,26,255,0.2)" }} />
+                      <button onClick={() => handleCreditAction(acct.id, "add")} disabled={busyUserId === acct.id || !creditInputs[acct.id]}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold text-green-300 disabled:opacity-40"
+                        style={{ background: "rgba(34,197,94,0.1)", border: "1px solid rgba(34,197,94,0.25)" }}>
+                        <Plus size={11} /> Add
+                      </button>
+                      <button onClick={() => handleCreditAction(acct.id, "set")} disabled={busyUserId === acct.id || !creditInputs[acct.id]}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold text-gray-300 disabled:opacity-40"
+                        style={{ background: "rgba(179,26,255,0.08)", border: "1px solid rgba(179,26,255,0.2)" }}>
+                        <Minus size={11} /> Set Exact
+                      </button>
+                      {busyUserId === acct.id && <Loader2 size={13} className="text-purple-400 animate-spin" />}
+                    </div>
+                  </div>
+                ))
               )}
             </div>
           </div>
@@ -421,7 +478,7 @@ export default function Admin() {
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-xl font-bold text-white">Bot Server — Live Tokens</h2>
-                <p className="text-gray-500 text-sm mt-0.5">All accounts currently running 24/7, across every key · auto-refreshes every 10s</p>
+                <p className="text-gray-500 text-sm mt-0.5">All accounts currently running 24/7, across every user · auto-refreshes every 10s</p>
               </div>
               <button onClick={loadBotStatus} disabled={botLoading}
                 className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white"
@@ -463,7 +520,9 @@ export default function Admin() {
                     <p className="text-gray-700 text-xs font-mono mt-1 truncate">{bt.tokenPreview}</p>
                     {bt.keyRef && (
                       <p className="text-xs text-gray-600 mt-0.5 truncate">
-                        Key: <span className="text-purple-300 font-mono">{bt.keyRef}</span>
+                        Owner: <span className="text-purple-300 font-mono">
+                          {accounts.find((a) => a.id.toLowerCase() === bt.keyRef?.toLowerCase())?.username ?? bt.keyRef}
+                        </span>
                       </p>
                     )}
                     <div className="flex items-center gap-2 mt-3">
@@ -543,7 +602,7 @@ export default function Admin() {
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-xl font-bold text-white">Activity Log</h2>
-                <p className="text-gray-500 text-sm mt-0.5">Every login, token start/stop, server join and boost — newest first</p>
+                <p className="text-gray-500 text-sm mt-0.5">Every login, token start/stop, server join, boost and credit change — newest first</p>
               </div>
               <button onClick={loadActivity} disabled={activityLoading}
                 className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white"
@@ -573,28 +632,40 @@ export default function Admin() {
           <div className="max-w-lg space-y-6">
             <div>
               <h2 className="text-xl font-bold text-white mb-1">Settings</h2>
-              <p className="text-gray-500 text-sm">Manage admin password and configuration</p>
+              <p className="text-gray-500 text-sm">Manage your owner password and view credit costs</p>
             </div>
             <div className="card-dark rounded-2xl p-6 space-y-4">
               <h3 className="text-white font-bold flex items-center gap-2"><Lock size={15} className="text-purple-400" /> Change Password</h3>
-              <input type="password" value={newPass} onChange={(e) => setNewPass(e.target.value)}
+              <input type="password" value={oldPass} onChange={(e) => setOldPass(e.target.value)}
+                placeholder="Current password"
+                className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-gray-600 outline-none"
+                style={{ background: "rgba(179,26,255,0.07)", border: "1px solid rgba(179,26,255,0.2)" }} />
+              <input type="password" value={newPass1} onChange={(e) => setNewPass1(e.target.value)}
                 placeholder="New password"
                 className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-gray-600 outline-none"
                 style={{ background: "rgba(179,26,255,0.07)", border: "1px solid rgba(179,26,255,0.2)" }} />
-              <input type="password" value={newPassConfirm} onChange={(e) => setNewPassConfirm(e.target.value)}
+              <input type="password" value={newPass2} onChange={(e) => setNewPass2(e.target.value)}
                 placeholder="Confirm new password"
                 className="w-full px-4 py-3 rounded-xl text-sm text-white placeholder-gray-600 outline-none"
                 style={{ background: "rgba(179,26,255,0.07)", border: "1px solid rgba(179,26,255,0.2)" }} />
               {passMsg && <p className={`text-sm ${passMsg.includes("success") ? "text-green-400" : "text-red-400"}`}>{passMsg}</p>}
-              <button onClick={handleChangePass}
+              <button onClick={handleChangePassword}
                 className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold text-white gradient-purple glow-btn transition-all hover:scale-105">
                 <Check size={14} /> Update Password
               </button>
             </div>
             <div className="card-dark rounded-2xl p-5" style={{ border: "1px solid rgba(59,130,246,0.2)", background: "rgba(59,130,246,0.04)" }}>
-              <h3 className="text-blue-300 font-bold text-sm mb-2 flex items-center gap-2"><Server size={14} /> Bot Server</h3>
-              <p className="text-gray-400 text-xs">
-                Set <code className="text-purple-300">BOT_SERVER_URL</code> and <code className="text-purple-300">BOT_SERVER_SECRET</code> in Netlify → Site Settings → Environment Variables.
+              <h3 className="text-blue-300 font-bold text-sm mb-2 flex items-center gap-2"><Wallet size={14} /> Credit Costs</h3>
+              {costs ? (
+                <ul className="text-gray-400 text-xs space-y-1">
+                  <li>Server join: <span className="text-white font-semibold">{costs.join}</span> credit each</li>
+                  <li>Profile boost: <span className="text-white font-semibold">{costs.boost}</span> credit each</li>
+                  <li>Token check: <span className="text-white font-semibold">{costs.tokenCheck}</span> credit each</li>
+                  <li>Onliner (24h online): <span className="text-white font-semibold">{costs.online24h}</span> credit</li>
+                </ul>
+              ) : <Loader2 size={14} className="text-blue-400 animate-spin" />}
+              <p className="text-gray-500 text-xs mt-3">
+                To change these, edit <code className="text-purple-300">JOIN_CREDIT_COST</code> / <code className="text-purple-300">BOOST_CREDIT_COST</code> / <code className="text-purple-300">TOKENCHECK_CREDIT_COST</code> / <code className="text-purple-300">ONLINE24H_CREDIT_COST</code> in the backend <code className="text-purple-300">.env</code> and restart the server.
               </p>
             </div>
           </div>
@@ -604,69 +675,25 @@ export default function Admin() {
   );
 }
 
-// ─── Key Row Component ────────────────────────────────────────────────────────
-
-function KeyRow({
-  entry, expired, expiry, copied, onCopy, onDelete,
-}: {
-  entry: KeyEntry;
-  expired: boolean;
-  expiry: { label: string; expired: boolean; warn: boolean };
-  copied: string | null;
-  onCopy: (k: string) => void;
-  onDelete: () => void;
-}) {
-  return (
-    <div className="card-dark rounded-2xl p-4 flex items-center gap-4 flex-wrap"
-      style={{ border: `1px solid ${expired ? "rgba(239,68,68,0.2)" : "rgba(179,26,255,0.15)"}`, opacity: expired ? 0.65 : 1 }}>
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-3 flex-wrap">
-          <code className="text-purple-300 font-mono text-sm tracking-widest">{entry.key}</code>
-          <button onClick={() => onCopy(entry.key)} className="text-gray-500 hover:text-purple-400 transition-colors">
-            {copied === entry.key ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}
-          </button>
-          {expired && (
-            <span className="text-xs px-2 py-0.5 rounded-full text-red-400" style={{ background: "rgba(239,68,68,0.12)" }}>
-              Expired
-            </span>
-          )}
-          {!expired && entry.expiresAt === null && (
-            <span className="text-xs px-2 py-0.5 rounded-full text-green-400" style={{ background: "rgba(34,197,94,0.1)" }}>
-              Never Expires
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-3 mt-1.5 text-xs text-gray-500 flex-wrap">
-          {entry.label && (
-            <span className="flex items-center gap-1 text-purple-300 font-semibold">
-              <User size={10} /> {entry.label}
-            </span>
-          )}
-          <span className="flex items-center gap-1">
-            <Clock size={11} />
-            {expiry.warn ? <span className="text-yellow-400">{expiry.label}</span> : expiry.label}
-          </span>
-          <span>Created {new Date(entry.createdAt).toLocaleDateString()}</span>
-        </div>
-      </div>
-      <button onClick={onDelete} className="p-2 text-gray-600 hover:text-red-400 transition-colors rounded-xl hover:bg-red-400/10">
-        <Trash2 size={15} />
-      </button>
-    </div>
-  );
-}
-
 // ─── Activity Row Component ───────────────────────────────────────────────────
 
 const ACTIVITY_LABELS: Record<string, { label: string; color: string }> = {
-  login:          { label: "Logged in",        color: "#23d160" },
-  login_failed:   { label: "Login failed",     color: "#ed4245" },
-  token_start:    { label: "Started account",  color: "#23d160" },
-  token_stop:     { label: "Stopped account",  color: "#f5a623" },
-  token_remove:   { label: "Removed account",  color: "#ed4245" },
-  token_edit:     { label: "Edited account",   color: "#b31aff" },
-  server_join:    { label: "Server join",      color: "#3b82f6" },
-  boost:          { label: "Profile boost",    color: "#b31aff" },
+  login:              { label: "Logged in",        color: "#23d160" },
+  login_failed:       { label: "Login failed",     color: "#ed4245" },
+  token_start:        { label: "Started account",  color: "#23d160" },
+  token_stop:         { label: "Stopped account",  color: "#f5a623" },
+  token_remove:       { label: "Removed account",  color: "#ed4245" },
+  token_edit:         { label: "Edited account",   color: "#b31aff" },
+  server_join:        { label: "Server join",      color: "#3b82f6" },
+  boost:              { label: "Profile boost",    color: "#b31aff" },
+  tokenCheck:         { label: "Token check",      color: "#3b82f6" },
+  credit_adjust:      { label: "Credits adjusted", color: "#f5a623" },
+  account_created:    { label: "Account created",  color: "#23d160" },
+  account_updated:    { label: "Account updated",  color: "#b31aff" },
+  account_deleted:    { label: "Account deleted",  color: "#ed4245" },
+  username_changed:   { label: "Username changed", color: "#b31aff" },
+  password_changed:   { label: "Password changed", color: "#b31aff" },
+  auto_stop_no_credits: { label: "Auto-stopped (no credits)", color: "#ed4245" },
 };
 
 function ActivityRow({ entry }: { entry: ActivityEntry }) {
@@ -679,6 +706,10 @@ function ActivityRow({ entry }: { entry: ActivityEntry }) {
   if (typeof d.invite === "string" && d.invite) detailBits.push(`invite: ${d.invite}`);
   if (typeof d.guildId === "string" && d.guildId) detailBits.push(`guild: ${d.guildId}`);
   if (typeof d.total === "number") detailBits.push(`${d.success ?? 0}/${d.total} succeeded`);
+  if (typeof d.count === "number") detailBits.push(`${d.count}x`);
+  if (typeof d.charged === "number") detailBits.push(`-${d.charged.toFixed(2)} credits`);
+  if (typeof d.amount === "number") detailBits.push(`${d.amount > 0 ? "+" : ""}${d.amount} (${d.mode})`);
+  if (typeof d.newBalance === "number") detailBits.push(`balance: ${d.newBalance.toFixed(2)}`);
   if (Array.isArray(d.stopped)) detailBits.push(`${d.stopped.length} stopped`);
   if (typeof d.presence === "string" && d.presence) detailBits.push(`presence: ${d.presence}`);
 

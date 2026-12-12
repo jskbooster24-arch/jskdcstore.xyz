@@ -4,7 +4,7 @@ const SECTIONS: { title: string; body: string[] }[] = [
   {
     title: "1. Who we are",
     body: [
-      "JSK Store we operates jskdcstore.xyz and its related tools. This policy explains what information we collect from visitors and account holders, and how we use it.",
+      "JSK Store (\"we\", \"us\") operates jskdcstore.xyz and its related tools. This policy explains what information we collect from visitors and account holders, and how we use it.",
     ],
   },
   {

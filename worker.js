@@ -106,6 +106,7 @@ async function proxyBackend(request, url) {
   headers.delete("host");
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
   const body = hasBody ? await request.arrayBuffer() : undefined;
+  const backendHost = new URL(BACKEND).host;
 
   let target = BACKEND + url.pathname + url.search;
   let res;
@@ -113,8 +114,15 @@ async function proxyBackend(request, url) {
     res = await fetch(target, { method: request.method, headers, body, redirect: "manual" });
     const loc = res.headers.get("Location");
     if (res.status >= 300 && res.status < 400 && loc) {
-      target = new URL(loc, target).toString();
-      continue;
+      const next = new URL(loc, target);
+      // Only chase redirects that land back on OUR backend (e.g. Flask's
+      // trailing-slash redirects). A redirect to Discord/Google/our own
+      // frontend (OAuth) must go to the BROWSER untouched, not be fetched here.
+      if (next.host === backendHost) {
+        target = next.toString();
+        continue;
+      }
+      return Response.redirect(next.toString(), res.status);
     }
     break;
   }

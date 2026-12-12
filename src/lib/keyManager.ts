@@ -4,8 +4,194 @@
 // ============================================================
 const API_BASE = "";
 
-// Admin password = API_SECRET from backend .env
-// Default is JSK@Admin2024 (same as your .env)
+// ============================================================
+// AUTH — username + password accounts (replaces raw license keys).
+// The Bearer token is stored in localStorage and attached to every
+// request below via authHeaders(), so billing/account-linking on the
+// backend "just works" once the user is logged in.
+// ============================================================
+const TOKEN_STORAGE_KEY = "jsk_auth_token";
+
+export function getToken(): string {
+  try { return localStorage.getItem(TOKEN_STORAGE_KEY) ?? ""; } catch { return ""; }
+}
+export function setToken(token: string) {
+  try { localStorage.setItem(TOKEN_STORAGE_KEY, token); } catch { /* ignore */ }
+}
+export function clearToken() {
+  try { localStorage.removeItem(TOKEN_STORAGE_KEY); } catch { /* ignore */ }
+}
+
+function authHeaders(): HeadersInit {
+  const token = getToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+export type Account = {
+  id: string;
+  username: string;
+  credits: number;
+  isAdmin: boolean;
+  discordId?: string | null;
+  googleId?: string | null;
+  toolAccess: string[] | "all";
+  createdAt: number;
+};
+
+export async function login(username: string, password: string): Promise<{ ok: boolean; token?: string; user?: Account; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await res.json();
+    if (data.ok && data.token) setToken(data.token);
+    return data;
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function logout(): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/api/auth/logout`, { method: "POST", headers: { ...authHeaders() } });
+  } catch { /* ignore */ }
+  clearToken();
+}
+
+export async function getMe(): Promise<{ ok: boolean; user?: Account; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/me`, { headers: { ...authHeaders() } });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function changeUsername(username: string): Promise<{ ok: boolean; username?: string; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/change-username`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ username }),
+    });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function changePassword(oldPassword: string, newPassword: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/auth/change-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ oldPassword, newPassword }),
+    });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export function discordLoginUrl(): string {
+  return `${API_BASE}/api/auth/discord/login`;
+}
+export function googleLoginUrl(): string {
+  return `${API_BASE}/api/auth/google/login`;
+}
+
+// ============================================================
+// OWNER — account + credit management (replaces the old key admin panel)
+// ============================================================
+
+export async function listUsers(adminPass: string): Promise<{ ok: boolean; users?: Account[]; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/owner/users`, { headers: { "X-API-Secret": adminPass, ...authHeaders() } });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function createUser(
+  adminPass: string,
+  opts: { username?: string; password?: string; credits?: number; toolAccess?: string[] | "all" }
+): Promise<{ ok: boolean; user?: Account; password?: string; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/owner/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Secret": adminPass, ...authHeaders() },
+      body: JSON.stringify(opts),
+    });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function patchUser(
+  adminPass: string,
+  userId: string,
+  changes: { toolAccess?: string[] | "all"; isAdmin?: boolean; password?: string }
+): Promise<{ ok: boolean; user?: Account; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/owner/users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "X-API-Secret": adminPass, ...authHeaders() },
+      body: JSON.stringify(changes),
+    });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function deleteUser(adminPass: string, userId: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/owner/users/${encodeURIComponent(userId)}`, {
+      method: "DELETE",
+      headers: { "X-API-Secret": adminPass, ...authHeaders() },
+    });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function setUserCredits(
+  adminPass: string,
+  userId: string,
+  amount: number,
+  mode: "add" | "set"
+): Promise<{ ok: boolean; credits?: number; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/owner/users/${encodeURIComponent(userId)}/credits`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Secret": adminPass, ...authHeaders() },
+      body: JSON.stringify({ amount, mode }),
+    });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export type CreditCosts = { join: number; boost: number; tokenCheck: number; online24h: number };
+
+export async function getCreditCosts(adminPass: string): Promise<{ ok: boolean; costs?: CreditCosts; note?: string; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/owner/credit-costs`, { headers: { "X-API-Secret": adminPass, ...authHeaders() } });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+// ============================================================
+// TOOLS — key/tool metadata (kept for labels used across the UI)
+// ============================================================
 
 export type ToolId = "mass-dm" | "token-checker" | "onliner" | "server-joiner" | "booster" | "admin";
 export const TOOL_LABELS: Record<ToolId, string> = {
@@ -16,103 +202,7 @@ export const TOOL_LABELS: Record<ToolId, string> = {
   booster:         "Profile Booster",
   admin:           "All Tools (Admin Key)",
 };
-export type KeyExpiry = 1 | 6 | 12 | 24 | 72 | 168 | 720 | -1;
-export const EXPIRY_LABELS: Record<number, string> = {
-  1: "1 Hour", 6: "6 Hours", 12: "12 Hours", 24: "1 Day",
-  72: "3 Days", 168: "7 Days", 720: "30 Days", [-1]: "Never",
-};
-export type KeyEntry = {
-  id: number;
-  key: string;
-  toolId: string;
-  label: string;
-  createdAt: number;
-  expiresAt: number | null;
-  isActive: boolean;
-};
-export type ValidateResult = { valid: boolean; expiresAt?: number | null; createdAt?: number; reason?: string; label?: string; };
-
-function adminHeaders(adminPass: string): HeadersInit {
-  return {
-    "Content-Type": "application/json",
-    "X-API-Secret": adminPass,
-  };
-}
-
-// Admin password check — simply tries to hit a protected endpoint
-export async function checkAdminPassword(pass: string): Promise<boolean> {
-  try {
-    const res = await fetch(`${API_BASE}/api/keys`, {
-      headers: { "X-API-Secret": pass },
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
-// Backend does not support changing API_SECRET at runtime
-export async function setAdminPassword(_currentPass: string, _newPass: string): Promise<{ success: boolean; error?: string }> {
-  return { success: false, error: "Password change not supported on server. Edit API_SECRET in .env on Wispbyte." };
-}
-
-export async function getAllEntries(adminPass: string): Promise<Record<ToolId, KeyEntry[]>> {
-  const res = await fetch(`${API_BASE}/api/keys`, { headers: adminHeaders(adminPass) });
-  const data = await res.json();
-  const result: Record<ToolId, KeyEntry[]> = {
-    "mass-dm": [], "token-checker": [], onliner: [], "server-joiner": [], booster: [], admin: [],
-  };
-  for (const entry of data.keys ?? []) {
-    const id = entry.toolId as ToolId;
-    if (result[id]) result[id].push(entry);
-  }
-  return result;
-}
-
-export function isKeyExpired(entry: KeyEntry): boolean {
-  return !entry.isActive || (entry.expiresAt !== null && Date.now() > entry.expiresAt);
-}
-
-export async function createKey(
-  toolId: ToolId,
-  expiryHours: number,
-  adminPass: string,
-  label: string
-): Promise<KeyEntry | null> {
-  const res = await fetch(`${API_BASE}/api/keys`, {
-    method: "POST",
-    headers: adminHeaders(adminPass),
-    body: JSON.stringify({ toolId, expiryHours, label }),
-  });
-  if (!res.ok) return null;
-  return await res.json();
-}
-
-export async function deleteKey(id: number, adminPass: string): Promise<boolean> {
-  const res = await fetch(`${API_BASE}/api/keys/${id}`, {
-    method: "DELETE",
-    headers: adminHeaders(adminPass),
-  });
-  const data = await res.json();
-  return data.success === true;
-}
-
-export async function deleteExpiredKeys(adminPass: string): Promise<{ success: boolean; deleted: number }> {
-  const res = await fetch(`${API_BASE}/api/admin/cleanup-expired`, {
-    method: "POST",
-    headers: adminHeaders(adminPass),
-  });
-  return await res.json();
-}
-
-export async function validateKey(toolId: ToolId, key: string): Promise<ValidateResult> {
-  const res = await fetch(`${API_BASE}/api/validate-key`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ toolId, key }),
-  });
-  return await res.json();
-}
+export const TOOL_IDS: ToolId[] = ["mass-dm", "token-checker", "onliner", "server-joiner", "booster"];
 
 export type LiveTokenInfo = {
   tid?: string;
@@ -132,11 +222,11 @@ export async function botStartToken(
   key: string,
   token: string,
   settings: Record<string, unknown>
-): Promise<{ ok: boolean; tid?: string; error?: string }> {
+): Promise<{ ok: boolean; tid?: string; error?: string; credits?: number }> {
   try {
     const res = await fetch(`${API_BASE}/api/token/start`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ token, settings, keyRef: key, apiSecret: key }),
     });
     return await res.json();
@@ -153,7 +243,7 @@ export async function botStopToken(
   try {
     const res = await fetch(`${API_BASE}/api/token/stop`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({
         keyRef: key,
         tokens: [token],
@@ -175,7 +265,7 @@ export async function updateTokenSettings(
   try {
     const res = await fetch(`${API_BASE}/api/token/update-settings`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ tid, settings, keyRef: key, apiSecret: key }),
     });
     return await res.json();
@@ -184,13 +274,13 @@ export async function updateTokenSettings(
   }
 }
 
-// Admin-only variants: the admin dashboard only ever has a tid (never the raw
+// Admin-only variants: the owner dashboard only ever has a tid (never the raw
 // token), so these skip the `tokens` field entirely and target by tid.
 export async function adminStopWorker(adminPass: string, tid: string): Promise<{ ok: boolean; error?: string }> {
   try {
     const res = await fetch(`${API_BASE}/api/token/stop`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-API-Secret": adminPass },
+      headers: { "Content-Type": "application/json", "X-API-Secret": adminPass, ...authHeaders() },
       body: JSON.stringify({ tids: [tid] }),
     });
     return await res.json();
@@ -203,7 +293,7 @@ export async function adminRemoveWorker(adminPass: string, tid: string): Promise
   try {
     const res = await fetch(`${API_BASE}/api/token/remove`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-API-Secret": adminPass },
+      headers: { "Content-Type": "application/json", "X-API-Secret": adminPass, ...authHeaders() },
       body: JSON.stringify({ tid }),
     });
     return await res.json();
@@ -220,7 +310,7 @@ export async function removeToken(
   try {
     const res = await fetch(`${API_BASE}/api/token/remove`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ keyRef: key, token, tid, apiSecret: key }),
     });
     return await res.json();
@@ -231,8 +321,9 @@ export async function removeToken(
 
 export async function getMyTokens(key: string): Promise<{ ok: boolean; tokens?: LiveTokenInfo[]; error?: string }> {
   try {
-    // Backend uses GET /api/my-tokens?apiSecret=...
-    const res = await fetch(`${API_BASE}/api/my-tokens?apiSecret=${encodeURIComponent(key)}`);
+    const res = await fetch(`${API_BASE}/api/my-tokens?apiSecret=${encodeURIComponent(key)}`, {
+      headers: { ...authHeaders() },
+    });
     return await res.json();
   } catch (e) {
     return { ok: false, error: String(e) };
@@ -242,7 +333,7 @@ export async function getMyTokens(key: string): Promise<{ ok: boolean; tokens?: 
 export async function getBotStatus(adminPass: string): Promise<{ ok: boolean; tokens?: unknown[]; error?: string }> {
   try {
     const res = await fetch(`${API_BASE}/api/status`, {
-      headers: { "X-API-Secret": adminPass },
+      headers: { "X-API-Secret": adminPass, ...authHeaders() },
     });
     const data = await res.json();
     // Backend returns { ok, workers: [...] } — map it onto the `tokens` shape this app expects
@@ -257,11 +348,11 @@ export async function serverJoin(
   tokens: string[],
   inviteCode: string,
   delayMs = 1500
-): Promise<{ ok: boolean; results?: unknown[]; summary?: unknown; error?: string }> {
+): Promise<{ ok: boolean; results?: unknown[]; summary?: unknown; error?: string; credits?: number }> {
   try {
     const res = await fetch(`${API_BASE}/api/server-join`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ key, tokens, inviteCode, delayMs, apiSecret: key }),
     });
     return await res.json();
@@ -279,7 +370,7 @@ export async function serverLeave(
   try {
     const res = await fetch(`${API_BASE}/api/server-leave`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ key, tokens, guildId, delayMs, apiSecret: key }),
     });
     return await res.json();
@@ -300,11 +391,11 @@ export async function boostTokens(
     bannerBase64?: string | null;
     delayMs?: number;
   }
-): Promise<{ ok: boolean; results?: unknown[]; summary?: unknown; error?: string }> {
+): Promise<{ ok: boolean; results?: unknown[]; summary?: unknown; error?: string; credits?: number }> {
   try {
     const res = await fetch(`${API_BASE}/api/boost`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify({ key, tokens, guildId, ...opts, apiSecret: key }),
     });
     return await res.json();
@@ -313,10 +404,43 @@ export async function boostTokens(
   }
 }
 
+export async function checkTokens(
+  tokens: string[],
+  proxy = ""
+): Promise<{ ok: boolean; results?: unknown[]; summary?: unknown; error?: string; credits?: number }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/token/check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ tokens, proxy }),
+    });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function chargeCredits(
+  type: "join" | "boost" | "tokenCheck",
+  count = 1
+): Promise<{ ok: boolean; credits?: number; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/credits/charge`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ type, count }),
+    });
+    const data = await res.json();
+    return { ok: res.ok && data.ok, credits: data.credits, error: data.error };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
 export async function getJoinHistory(adminPass: string): Promise<{ ok: boolean; history?: unknown[]; error?: string }> {
   try {
     const res = await fetch(`${API_BASE}/api/joins/history`, {
-      headers: { "X-API-Secret": adminPass },
+      headers: { "X-API-Secret": adminPass, ...authHeaders() },
     });
     return await res.json();
   } catch (e) {
@@ -340,7 +464,18 @@ export async function getActivity(
 ): Promise<{ ok: boolean; entries?: ActivityEntry[]; error?: string }> {
   try {
     const res = await fetch(`${API_BASE}/api/activity?limit=${limit}`, {
-      headers: { "X-API-Secret": adminPass },
+      headers: { "X-API-Secret": adminPass, ...authHeaders() },
+    });
+    return await res.json();
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+export async function getMyActivity(limit = 100): Promise<{ ok: boolean; entries?: ActivityEntry[]; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/my-activity?limit=${limit}`, {
+      headers: { ...authHeaders() },
     });
     return await res.json();
   } catch (e) {

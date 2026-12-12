@@ -4,7 +4,8 @@ import {
   ArrowLeft, ShieldCheck, CheckCircle2, XCircle,
   Loader2, Play, Trash2, Copy, Check, User, Server, Calendar, Zap,
 } from "lucide-react";
-import KeyGate from "@/components/KeyGate";
+import AuthGate from "@/components/AuthGate";
+import { chargeCredits } from "@/lib/keyManager";
 
 const DISCORD_EPOCH = 1420070400000n;
 
@@ -93,10 +94,20 @@ function TokenCheckerTool() {
   const [results, setResults] = useState<TokenResult[]>([]);
   const [running, setRunning] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [creditError, setCreditError] = useState("");
 
   const handleCheck = async () => {
     const lines = input.split("\n").map((l) => l.trim()).filter(Boolean);
     if (!lines.length) return;
+
+    setCreditError("");
+    const charge = await chargeCredits("tokenCheck", lines.length);
+    if (!charge.ok) {
+      setCreditError(charge.error === "Not enough credits"
+        ? `Not enough credits to check ${lines.length} token(s). Ask the owner to add more.`
+        : charge.error || "Could not start the check");
+      return;
+    }
 
     const initial: TokenResult[] = lines.map((t) => ({ token: t, status: "pending" }));
     setResults(initial);
@@ -186,6 +197,7 @@ function TokenCheckerTool() {
                 {running ? "Checking..." : "Check Tokens"}
               </button>
             </div>
+            {creditError && <p className="text-red-400 text-xs mt-2">{creditError}</p>}
           </div>
 
           <div className="card-dark rounded-2xl p-6 flex flex-col">
@@ -302,8 +314,8 @@ function TokenCheckerTool() {
 
 export default function TokenChecker() {
   return (
-    <KeyGate toolId="token-checker" toolName="Token Checker">
+    <AuthGate toolId="token-checker" toolName="Token Checker">
       <TokenCheckerTool />
-    </KeyGate>
+    </AuthGate>
   );
 }

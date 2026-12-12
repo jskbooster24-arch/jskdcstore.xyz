@@ -5,7 +5,7 @@ import {
   Monitor, Smile, RotateCcw, Server, Globe, CheckCircle, XCircle,
   Loader2, RefreshCw,
 } from "lucide-react";
-import KeyGate from "@/components/KeyGate";
+import AuthGate from "@/components/AuthGate";
 import {
   botStartToken, botStopToken, getMyTokens, removeToken, updateTokenSettings,
   type LiveTokenInfo,
@@ -768,8 +768,8 @@ function OnlinerTool({ toolKey }: { toolKey: string }) {
 
 export default function Onliner() {
   return (
-    <KeyGate toolId="onliner" toolName="Discord Onliner">
+    <AuthGate toolId="onliner" toolName="Discord Onliner">
       {(key) => <OnlinerTool toolKey={key} />}
-    </KeyGate>
+    </AuthGate>
   );
 }

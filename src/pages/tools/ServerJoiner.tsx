@@ -4,7 +4,7 @@ import {
   ArrowLeft, Server, Hash, Users, Clock, Play,
   Loader2, CheckCircle, XCircle, AlertTriangle, Info, LogOut,
 } from "lucide-react";
-import KeyGate from "@/components/KeyGate";
+import AuthGate from "@/components/AuthGate";
 import { serverJoin, serverLeave } from "@/lib/keyManager";
 
 type JoinResult = { token: string; success: boolean; guild?: string; error?: string };
@@ -281,8 +281,8 @@ function ServerJoinerTool({ toolKey }: { toolKey: string }) {
 
 export default function ServerJoiner() {
   return (
-    <KeyGate toolId="server-joiner" toolName="Server Joiner">
+    <AuthGate toolId="server-joiner" toolName="Server Joiner">
       {(key) => <ServerJoinerTool toolKey={key} />}
-    </KeyGate>
+    </AuthGate>
   );
 }

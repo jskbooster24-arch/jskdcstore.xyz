@@ -4,7 +4,7 @@ import {
   ArrowLeft, Send, AlertTriangle, CheckCircle2,
   XCircle, Loader2, User, MessageSquare, Clock, Play, StopCircle
 } from "lucide-react";
-import KeyGate from "@/components/KeyGate";
+import AuthGate from "@/components/AuthGate";
 
 type Friend = {
   id: string;
@@ -307,8 +307,8 @@ function MassDMTool() {
 
 export default function MassDM() {
   return (
-    <KeyGate toolId="mass-dm" toolName="Mass DM Sender">
+    <AuthGate toolId="mass-dm" toolName="Mass DM Sender">
       <MassDMTool />
-    </KeyGate>
+    </AuthGate>
   );
 }

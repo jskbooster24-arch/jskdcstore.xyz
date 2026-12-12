@@ -5,7 +5,7 @@ import {
   Play, Loader2, CheckCircle, XCircle, AlertTriangle, Info,
   Upload, X, AtSign,
 } from "lucide-react";
-import KeyGate from "@/components/KeyGate";
+import AuthGate from "@/components/AuthGate";
 import { boostTokens } from "@/lib/keyManager";
 
 type BoostResult = { token: string; success: boolean; message: string; };
@@ -323,8 +323,8 @@ function BoosterTool({ toolKey }: { toolKey: string }) {
 
 export default function Booster() {
   return (
-    <KeyGate toolId="booster" toolName="Server Boost">
+    <AuthGate toolId="booster" toolName="Server Boost">
       {(key) => <BoosterTool toolKey={key} />}
-    </KeyGate>
+    </AuthGate>
   );
 }

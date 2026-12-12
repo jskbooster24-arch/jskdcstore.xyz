@@ -11,6 +11,8 @@ import Contact from "@/pages/Contact";
 import PrivacyPolicy from "@/pages/PrivacyPolicy";
 import TermsOfService from "@/pages/TermsOfService";
 import Admin from "@/pages/Admin";
+import Login from "@/pages/Login";
+import Dashboard from "@/pages/Dashboard";
 import MassDM from "@/pages/tools/MassDM";
 import TokenChecker from "@/pages/tools/TokenChecker";
 import Onliner from "@/pages/tools/Onliner";
@@ -18,6 +20,7 @@ import ServerJoiner from "@/pages/tools/ServerJoiner";
 import Booster from "@/pages/tools/Booster";
 import NotFound from "@/pages/NotFound";
 import { CurrencyProvider } from "@/lib/currency";
+import { AuthProvider } from "@/lib/auth";
 
 const queryClient = new QueryClient();
 
@@ -37,6 +40,8 @@ function Router() {
         <Route path="/tools/server-joiner" component={ServerJoiner} />
         <Route path="/tools/booster" component={Booster} />
         <Route path="/admin" component={Admin} />
+        <Route path="/login" component={Login} />
+        <Route path="/dashboard" component={Dashboard} />
         <Route path="/contact" component={Contact} />
         <Route path="/privacy-policy" component={PrivacyPolicy} />
         <Route path="/terms-of-service" component={TermsOfService} />
@@ -50,11 +55,13 @@ function Router() {
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <CurrencyProvider>
-        <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
-          <Router />
-        </WouterRouter>
-      </CurrencyProvider>
+      <AuthProvider>
+        <CurrencyProvider>
+          <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
+            <Router />
+          </WouterRouter>
+        </CurrencyProvider>
+      </AuthProvider>
     </QueryClientProvider>
   );
 }

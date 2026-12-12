@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
-import { Menu, X } from "lucide-react";
+import { Menu, X, User, Wallet } from "lucide-react";
 import { useCurrency } from "@/lib/currency";
+import { useAuth } from "@/lib/auth";
 
 const navLinks = [
   { label: "Home", href: "/" },
@@ -24,6 +25,27 @@ function CurrencyToggle() {
         INR
       </button>
     </div>
+  );
+}
+
+function AccountButton({ className = "" }: { className?: string }) {
+  const { user } = useAuth();
+  if (user) {
+    return (
+      <Link href="/dashboard"
+        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold text-white transition-all ${className}`}
+        style={{ background: "rgba(34,197,94,0.12)", border: "1px solid rgba(34,197,94,0.3)" }}>
+        <User size={14} className="text-green-400" />
+        <span className="truncate max-w-[100px]">{user.username}</span>
+        <span className="flex items-center gap-1 text-yellow-300 text-xs"><Wallet size={11} />{user.credits.toFixed(2)}</span>
+      </Link>
+    );
+  }
+  return (
+    <Link href="/login"
+      className={`px-5 py-2 rounded-xl text-sm font-bold text-white gradient-purple glow-btn transition-all hover:scale-105 ${className}`}>
+      Login
+    </Link>
   );
 }
 
@@ -54,6 +76,7 @@ export default function Navbar() {
               className="ml-2 px-5 py-2 rounded-xl text-sm font-bold text-white gradient-purple glow-btn transition-all hover:scale-105">
               Join Discord
             </a>
+            <AccountButton className="ml-2" />
           </div>
 
           <button className="md:hidden text-gray-300 hover:text-white p-2" onClick={() => setOpen(!open)}>
@@ -80,6 +103,7 @@ export default function Navbar() {
             className="block px-4 py-3 rounded-xl text-sm font-bold text-white text-center gradient-purple">
             Join Discord
           </a>
+          <div className="px-1 pt-1"><AccountButton className="w-full justify-center" /></div>
         </div>
       )}
     </nav>
