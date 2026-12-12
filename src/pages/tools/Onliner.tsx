@@ -278,7 +278,7 @@ function ConfigPanel({
   );
 }
 
-// ─── VPS SERVER MODE (24/7) ────────────────────────────────────────────────────
+// ─── BOT SERVER MODE (24/7) ────────────────────────────────────────────────────
 
 function BotServerMode({ toolKey }: { toolKey: string }) {
   const [tokensInput,        setTokensInput]        = useState("");
@@ -446,8 +446,8 @@ function BotServerMode({ toolKey }: { toolKey: string }) {
           <div className="flex items-start gap-3">
             <Server size={18} className="text-green-400 mt-0.5 shrink-0" />
             <div>
-              <p className="text-green-300 font-bold text-sm">VPS Server Mode — 24/7 Online</p>
-              <p className="text-gray-400 text-xs mt-1">Tokens run on the vps server. They stay online even when you close your browser. Paste new tokens above and press Start — already-running accounts keep going.</p>
+              <p className="text-green-300 font-bold text-sm">Bot Server Mode — 24/7 Online</p>
+              <p className="text-gray-400 text-xs mt-1">Tokens run on the bot server. They stay online even when you close your browser. Paste new tokens above and press Start — already-running accounts keep going.</p>
             </div>
           </div>
         </div>
@@ -456,7 +456,7 @@ function BotServerMode({ toolKey }: { toolKey: string }) {
           <button onClick={handleStart} disabled={!tokenCount || loading}
             className="flex-1 flex items-center justify-center gap-2 py-3.5 rounded-xl text-sm font-bold text-white gradient-purple glow-btn transition-all hover:scale-105 disabled:opacity-40">
             {loading ? <Loader2 size={16} className="animate-spin" /> : <Server size={16} />}
-            {loading ? "Sending to Server..." : "Start on VPS Server"}
+            {loading ? "Sending to Server..." : "Start on Bot Server"}
           </button>
           {running && (
             <button onClick={handleStopAll} disabled={loading}
@@ -487,7 +487,7 @@ function BotServerMode({ toolKey }: { toolKey: string }) {
             <div className="text-center py-8">
               <Server size={36} className="text-gray-700 mx-auto mb-2" />
               <p className="text-gray-600 text-sm">No accounts running on this key.</p>
-              <p className="text-gray-700 text-xs mt-1">Add tokens above and click "Start on VPS Server"</p>
+              <p className="text-gray-700 text-xs mt-1">Add tokens above and click "Start on Bot Server"</p>
             </div>
           ) : (
             <div className="space-y-2 max-h-[32rem] overflow-y-auto">
@@ -666,7 +666,7 @@ function BrowserMode() {
             <Globe size={18} className="text-blue-400 mt-0.5 shrink-0" />
             <div>
               <p className="text-blue-300 font-bold text-sm">Browser Mode</p>
-              <p className="text-gray-400 text-xs mt-1">Tokens run in this browser tab. They stop if you close or refresh the page. Use VPS Server Mode for 24/7.</p>
+              <p className="text-gray-400 text-xs mt-1">Tokens run in this browser tab. They stop if you close or refresh the page. Use Bot Server Mode for 24/7.</p>
             </div>
           </div>
         </div>
@@ -751,7 +751,7 @@ function OnlinerTool({ toolKey }: { toolKey: string }) {
         <div className="flex gap-2 mb-8 p-1 rounded-xl w-fit" style={{ background: "rgba(179,26,255,0.06)", border: "1px solid rgba(179,26,255,0.12)" }}>
           <button onClick={() => setMode("bot")}
             className={`flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-semibold transition-all ${mode === "bot" ? "gradient-purple text-white" : "text-gray-400 hover:text-white"}`}>
-            <Server size={14} /> VPS Server (24/7)
+            <Server size={14} /> Bot Server (24/7)
           </button>
           <button onClick={() => setMode("browser")}
             className={`flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-semibold transition-all ${mode === "browser" ? "gradient-purple text-white" : "text-gray-400 hover:text-white"}`}>

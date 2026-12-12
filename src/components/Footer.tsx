@@ -38,6 +38,8 @@ export default function Footer() {
                 { label: "Products", href: "/products" },
                 { label: "Tools", href: "/tools" },
                 { label: "Contact", href: "/contact" },
+                { label: "Privacy Policy", href: "/privacy-policy" },
+                { label: "Terms of Service", href: "/terms-of-service" },
               ].map((link) => (
                 <li key={link.href}>
                   <Link href={link.href} className="text-gray-400 hover:text-purple-400 text-sm transition-colors duration-200">

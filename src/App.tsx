@@ -8,6 +8,8 @@ import CategoryDetail from "@/pages/CategoryDetail";
 import OrderStatus from "@/pages/OrderStatus";
 import Tools from "@/pages/Tools";
 import Contact from "@/pages/Contact";
+import PrivacyPolicy from "@/pages/PrivacyPolicy";
+import TermsOfService from "@/pages/TermsOfService";
 import Admin from "@/pages/Admin";
 import MassDM from "@/pages/tools/MassDM";
 import TokenChecker from "@/pages/tools/TokenChecker";
@@ -36,6 +38,8 @@ function Router() {
         <Route path="/tools/booster" component={Booster} />
         <Route path="/admin" component={Admin} />
         <Route path="/contact" component={Contact} />
+        <Route path="/privacy-policy" component={PrivacyPolicy} />
+        <Route path="/terms-of-service" component={TermsOfService} />
         <Route component={NotFound} />
       </Switch>
       <Footer />
