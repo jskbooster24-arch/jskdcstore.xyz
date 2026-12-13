@@ -262,9 +262,6 @@ export default function Admin() {
               {loggingIn ? <Loader2 size={16} className="animate-spin" /> : <Lock size={16} />}
               {loggingIn ? "Verifying..." : "Login"}
             </button>
-            <p className="text-center text-gray-600 text-xs">
-              First time? Username is <code className="text-purple-300">owner</code>, password is your backend's <code className="text-purple-300">API_SECRET</code>.
-            </p>
           </div>
         </div>
       </div>
