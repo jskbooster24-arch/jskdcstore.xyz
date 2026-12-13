@@ -1,8 +1,13 @@
 // ============================================================
 // API Base — all /api/* calls go through our own Cloudflare Worker,
 // which proxies them to the Wispbyte backend (see worker.js).
+// Forced to an explicit https:// origin (instead of a bare "") so a POST
+// can never get silently downgraded to a GET by an http->https redirect.
 // ============================================================
-const API_BASE = "";
+const API_BASE =
+  typeof window !== "undefined"
+    ? window.location.origin.replace(/^http:/, "https:")
+    : "";
 
 // ============================================================
 // AUTH — username + password accounts (replaces raw license keys).
