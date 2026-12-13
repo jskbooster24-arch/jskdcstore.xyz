@@ -1,6 +1,10 @@
 import { CATEGORIES } from "./src/lib/products.ts";
 
-const BACKEND = "http://jsktools.wispbyte.app:12446";
+// Raw IP:port — this call happens server-to-server (Worker -> Wispbyte), so
+// there's no browser mixed-content issue here. Wispbyte's free https subdomain
+// (jsktools.wispbyte.app) mangles POST requests with an internal redirect, so
+// we talk to the IP directly instead.
+const BACKEND = "http://78.154.103.51:12446";
 const USD_TO_INR = 98; // keep same as src/lib/currency.tsx
 const CASHFREE_API = "https://api.cashfree.com/pg"; // production
 const CASHFREE_VERSION = "2023-08-01";
@@ -106,7 +110,7 @@ async function proxyBackend(request, url) {
   headers.delete("host");
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
   const body = hasBody ? await request.arrayBuffer() : undefined;
-  const backendHost = new URL(BACKEND).host;
+  const backendHostname = new URL(BACKEND).hostname;
 
   let target = BACKEND + url.pathname + url.search;
   let res;
@@ -116,9 +120,11 @@ async function proxyBackend(request, url) {
     if (res.status >= 300 && res.status < 400 && loc) {
       const next = new URL(loc, target);
       // Only chase redirects that land back on OUR backend (e.g. Flask's
-      // trailing-slash redirects). A redirect to Discord/Google/our own
-      // frontend (OAuth) must go to the BROWSER untouched, not be fetched here.
-      if (next.host === backendHost) {
+      // trailing-slash redirects), matching by hostname alone so a Location
+      // header that omits the port still counts as "our backend". A redirect
+      // to Discord/Google/our own frontend (OAuth) must go to the BROWSER
+      // untouched, not be fetched here.
+      if (next.hostname === backendHostname) {
         target = next.toString();
         continue;
       }
