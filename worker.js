@@ -1,10 +1,11 @@
 import { CATEGORIES } from "./src/lib/products.ts";
 
-// Raw IP:port — this call happens server-to-server (Worker -> Wispbyte), so
-// there's no browser mixed-content issue here. Wispbyte's free https subdomain
-// (jsktools.wispbyte.app) mangles POST requests with an internal redirect, so
-// we talk to the IP directly instead.
-const BACKEND = "http://78.154.103.51:12446";
+// Hostname, not a raw IP: Cloudflare Workers refuse to fetch() a bare IP
+// address (error 1003 "Direct IP Access Not Allowed"). Wispbyte's https
+// subdomain sometimes 30x-redirects a POST to a port-less URL on the same
+// host; the hostname-only comparison below absorbs that redirect internally
+// instead of leaking it back to the browser (which would downgrade it to GET).
+const BACKEND = "http://jsktools.wispbyte.app:12446";
 const USD_TO_INR = 98; // keep same as src/lib/currency.tsx
 const CASHFREE_API = "https://api.cashfree.com/pg"; // production
 const CASHFREE_VERSION = "2023-08-01";
