@@ -7,6 +7,7 @@ import {
   StopCircle, ListTree, Globe2, Wallet, Users, Crown, Minus,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import AppShell, { type ShellNavItem } from "@/components/AppShell";
 import {
   getBotStatus, getJoinHistory, adminStopWorker, adminRemoveWorker, getActivity,
   listUsers, createUser, patchUser, deleteUser, setUserCredits, getCreditCosts,
@@ -224,13 +225,13 @@ export default function Admin() {
 
   // ── Loading ──────────────────────────────────────────────
   if (authLoading) {
-    return <div className="pt-16 min-h-screen flex items-center justify-center"><Loader2 size={28} className="text-purple-400 animate-spin" /></div>;
+    return <div className="min-h-screen flex items-center justify-center" style={{ background: "#0a0414" }}><Loader2 size={28} className="text-purple-400 animate-spin" /></div>;
   }
 
   // ── Not logged in ────────────────────────────────────────
   if (!user) {
     return (
-      <div className="pt-16 min-h-screen flex items-center justify-center px-4">
+      <div className="min-h-screen flex items-center justify-center px-4" style={{ background: "#0a0414" }}>
         <div className="w-full max-w-sm">
           <div className="text-center mb-8">
             <div className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4 gradient-purple">
@@ -271,7 +272,7 @@ export default function Admin() {
   // ── Logged in, not an owner ──────────────────────────────
   if (!isOwner) {
     return (
-      <div className="pt-16 min-h-screen flex items-center justify-center px-4 text-center">
+      <div className="min-h-screen flex items-center justify-center px-4 text-center" style={{ background: "#0a0414" }}>
         <div>
           <AlertTriangle size={40} className="text-yellow-400 mx-auto mb-3" />
           <h2 className="text-xl font-bold text-white mb-2">Not an Owner Account</h2>
@@ -284,49 +285,24 @@ export default function Admin() {
   }
 
   // ── Owner panel ───────────────────────────────────────────
+  const ownerNavItems: ShellNavItem[] = [
+    { key: "users", label: "Users & Credits", icon: <Users size={16} />, onClick: () => setActiveTab("users"), active: activeTab === "users", badge: accounts.length },
+    { key: "bot-status", label: "Bot Server", icon: <Server size={16} />, onClick: () => setActiveTab("bot-status"), active: activeTab === "bot-status" },
+    { key: "join-history", label: "Join History", icon: <Activity size={16} />, onClick: () => setActiveTab("join-history"), active: activeTab === "join-history" },
+    { key: "activity", label: "Activity Log", icon: <ListTree size={16} />, onClick: () => setActiveTab("activity"), active: activeTab === "activity" },
+    { key: "settings", label: "Settings", icon: <Settings size={16} />, onClick: () => setActiveTab("settings"), active: activeTab === "settings" },
+  ];
+
   return (
-    <div className="pt-16 min-h-screen">
-      <div className="hero-bg py-10 px-4">
-        <div className="max-w-6xl mx-auto flex items-center justify-between flex-wrap gap-4">
-          <div>
-            <h1 className="text-3xl font-black text-white flex items-center gap-3">
-              <Shield size={28} className="text-purple-400" /> Owner Panel
-            </h1>
-            <p className="text-gray-400 text-sm mt-1">Accounts, credits, bot server, and activity — all in one place</p>
-          </div>
-          <button onClick={() => void logout()}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm text-gray-400 hover:text-red-400 transition-colors"
-            style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}>
-            <LogOut size={14} /> Logout
-          </button>
-        </div>
-      </div>
-
-      <div className="max-w-6xl mx-auto px-4 py-8">
-        {/* Tabs */}
-        <div className="flex gap-1 flex-wrap mb-8 p-1 rounded-xl" style={{ background: "rgba(179,26,255,0.06)", border: "1px solid rgba(179,26,255,0.12)" }}>
-          <button onClick={() => setActiveTab("users")}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${activeTab === "users" ? "gradient-purple text-white" : "text-gray-400 hover:text-white"}`}>
-            <Users size={13} /> Users & Credits <span className="ml-1 text-xs opacity-60">({accounts.length})</span>
-          </button>
-          <button onClick={() => setActiveTab("bot-status")}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${activeTab === "bot-status" ? "gradient-purple text-white" : "text-gray-400 hover:text-white"}`}>
-            <Server size={13} /> Bot Server
-          </button>
-          <button onClick={() => setActiveTab("join-history")}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${activeTab === "join-history" ? "gradient-purple text-white" : "text-gray-400 hover:text-white"}`}>
-            <Activity size={13} /> Join History
-          </button>
-          <button onClick={() => setActiveTab("activity")}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${activeTab === "activity" ? "gradient-purple text-white" : "text-gray-400 hover:text-white"}`}>
-            <ListTree size={13} /> Activity Log
-          </button>
-          <button onClick={() => setActiveTab("settings")}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${activeTab === "settings" ? "gradient-purple text-white" : "text-gray-400 hover:text-white"}`}>
-            <Settings size={13} /> Settings
-          </button>
-        </div>
-
+    <AppShell
+      brandLabel="JSK STORE"
+      brandIcon={<Shield size={20} className="text-purple-400" />}
+      pageTitle="Owner Panel"
+      pageSubtitle="Accounts, credits, bot server, and activity — all in one place"
+      navItems={ownerNavItems}
+      userBadge={{ label: user.username, sub: "Owner" }}
+      onLogout={() => void logout()}
+    >
         {/* ── USERS & CREDITS ── */}
         {activeTab === "users" && (
           <div className="space-y-6">
@@ -667,8 +643,7 @@ export default function Admin() {
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </AppShell>
   );
 }
 

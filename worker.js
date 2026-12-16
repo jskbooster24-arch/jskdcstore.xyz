@@ -106,6 +106,101 @@ async function verifyOrder(url, env) {
   });
 }
 
+async function resolveUser(request) {
+  const auth = request.headers.get("Authorization");
+  if (!auth) return null;
+  try {
+    const res = await fetch(`${BACKEND}/api/auth/me`, { headers: { Authorization: auth } });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    return data && data.ok ? data.user : null;
+  } catch {
+    return null;
+  }
+}
+
+async function createCreditOrder(request, env, origin) {
+  if (!env.CASHFREE_APP_ID || !env.CASHFREE_SECRET_KEY) {
+    return json({ error: "Payment not configured: set CASHFREE_APP_ID and CASHFREE_SECRET_KEY in Cloudflare." }, 500);
+  }
+  const user = await resolveUser(request);
+  if (!user) return json({ error: "Login required" }, 401);
+
+  let body;
+  try { body = await request.json(); } catch { return json({ error: "Invalid request" }, 400); }
+
+  const amountUsd = Math.round((parseFloat(body.amountUsd) || 0) * 100) / 100;
+  if (!(amountUsd >= 1 && amountUsd <= 1000)) {
+    return json({ error: "Amount must be between $1 and $1000" }, 400);
+  }
+
+  const amountInr = Math.round(amountUsd * USD_TO_INR);
+  const orderId = "JSKCR" + Date.now() + Math.floor(Math.random() * 1000);
+
+  const res = await fetch(`${CASHFREE_API}/orders`, {
+    method: "POST",
+    headers: cfHeaders(env),
+    body: JSON.stringify({
+      order_id: orderId,
+      order_amount: amountInr,
+      order_currency: "INR",
+      customer_details: {
+        customer_id: user.id,
+        customer_name: user.username,
+        customer_email: `${user.username}@jskdcstore.xyz`,
+        customer_phone: "9999999999",
+      },
+      order_meta: {
+        return_url: `${origin}/order-status?order_id={order_id}`,
+      },
+      order_note: `Credit top-up for ${user.username}`,
+      order_tags: { purpose: "credits", userId: user.id, amountUsd: String(amountUsd) },
+    }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return json({ error: data.message || "Cashfree error" }, 502);
+
+  return json({ order_id: data.order_id, payment_session_id: data.payment_session_id, mode: "production" });
+}
+
+async function verifyCreditOrder(url, env) {
+  const orderId = url.searchParams.get("order_id");
+  if (!orderId) return json({ status: "UNKNOWN", error: "No order id" }, 400);
+
+  const res = await fetch(`${CASHFREE_API}/orders/${encodeURIComponent(orderId)}`, { headers: cfHeaders(env) });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) return json({ status: "UNKNOWN", error: d.message || "Order not found" });
+
+  const s = d.order_status;
+  const status = ["PAID", "ACTIVE", "EXPIRED", "TERMINATED"].includes(s) ? s : "PENDING";
+  const tags = d.order_tags || {};
+
+  if (status === "PAID" && tags.purpose === "credits" && tags.userId && tags.amountUsd) {
+    if (!env.BACKEND_WORKER_SECRET) {
+      return json({ status, order_id: d.order_id, purpose: "credits", error: "Credits not applied: BACKEND_WORKER_SECRET isn't set in Cloudflare." });
+    }
+    const confirmRes = await fetch(`${BACKEND}/api/credits/confirm-purchase`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Worker-Secret": env.BACKEND_WORKER_SECRET },
+      body: JSON.stringify({ userId: tags.userId, orderId: d.order_id, amount: parseFloat(tags.amountUsd) }),
+    });
+    const confirmData = await confirmRes.json().catch(() => ({}));
+    return json({
+      status, order_id: d.order_id, order_amount: d.order_amount, order_currency: d.order_currency,
+      purpose: "credits",
+      creditsAdded: confirmRes.ok && confirmData.ok ? parseFloat(tags.amountUsd) : 0,
+      newBalance: confirmData.credits,
+    });
+  }
+
+  return json({
+    status, order_id: d.order_id, order_amount: d.order_amount, order_currency: d.order_currency,
+    customer_email: d.customer_details?.customer_email,
+    purpose: tags.purpose === "credits" ? "credits" : "product",
+  });
+}
+
 async function proxyBackend(request, url) {
   const headers = new Headers(request.headers);
   headers.delete("host");
@@ -149,6 +244,12 @@ export default {
       }
       if (path === "/api/verify-order" && request.method === "GET") {
         return await verifyOrder(url, env);
+      }
+      if (path === "/api/create-credit-order" && request.method === "POST") {
+        return await createCreditOrder(request, env, url.origin);
+      }
+      if (path === "/api/verify-credit-order" && request.method === "GET") {
+        return await verifyCreditOrder(url, env);
       }
       return await proxyBackend(request, url);
     } catch (e) {

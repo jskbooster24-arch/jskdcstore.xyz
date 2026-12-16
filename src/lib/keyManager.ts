@@ -425,6 +425,41 @@ export async function checkTokens(
   }
 }
 
+export async function createCreditOrder(
+  amountUsd: number
+): Promise<{ order_id?: string; payment_session_id?: string; mode?: string; error?: string }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/create-credit-order`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ amountUsd }),
+    });
+    return await res.json();
+  } catch (e) {
+    return { error: String(e) };
+  }
+}
+
+export type CreditOrderStatus = {
+  status: "PAID" | "ACTIVE" | "EXPIRED" | "TERMINATED" | "FAILED" | "PENDING" | "UNKNOWN";
+  order_id?: string;
+  order_amount?: number;
+  order_currency?: string;
+  purpose?: "credits" | "product";
+  creditsAdded?: number;
+  newBalance?: number;
+  error?: string;
+};
+
+export async function verifyCreditOrder(orderId: string): Promise<CreditOrderStatus> {
+  try {
+    const res = await fetch(`${API_BASE}/api/verify-credit-order?order_id=${encodeURIComponent(orderId)}`);
+    return await res.json();
+  } catch (e) {
+    return { status: "UNKNOWN", error: String(e) };
+  }
+}
+
 export async function chargeCredits(
   type: "join" | "boost" | "tokenCheck",
   count = 1

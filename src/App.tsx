@@ -1,4 +1,4 @@
-import { Switch, Route, Router as WouterRouter } from "wouter";
+import { Switch, Route, Router as WouterRouter, useLocation } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
@@ -24,10 +24,17 @@ import { AuthProvider } from "@/lib/auth";
 
 const queryClient = new QueryClient();
 
+// Dashboard and the Owner Panel are a dedicated "app" with their own sidebar
+// shell (see AppShell.tsx) — they don't use the marketing site's chrome.
+const APP_SHELL_PREFIXES = ["/dashboard", "/admin"];
+
 function Router() {
+  const [location] = useLocation();
+  const isAppShell = APP_SHELL_PREFIXES.some((p) => location === p || location.startsWith(p + "/"));
+
   return (
     <>
-      <Navbar />
+      {!isAppShell && <Navbar />}
       <Switch>
         <Route path="/" component={Home} />
         <Route path="/products" component={Products} />
@@ -47,7 +54,7 @@ function Router() {
         <Route path="/terms-of-service" component={TermsOfService} />
         <Route component={NotFound} />
       </Switch>
-      <Footer />
+      {!isAppShell && <Footer />}
     </>
   );
 }

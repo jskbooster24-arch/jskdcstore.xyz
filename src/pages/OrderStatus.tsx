@@ -1,15 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { CheckCircle2, XCircle, Loader2, Clock } from "lucide-react";
+import { verifyCreditOrder, type CreditOrderStatus } from "@/lib/keyManager";
 
-type OrderStatus = {
-  status: "PAID" | "ACTIVE" | "EXPIRED" | "TERMINATED" | "FAILED" | "PENDING" | "UNKNOWN";
-  order_id?: string;
-  order_amount?: number;
-  order_currency?: string;
-  customer_email?: string;
-  error?: string;
-};
+type OrderStatus = CreditOrderStatus;
 
 export default function OrderStatus() {
   const [data, setData] = useState<OrderStatus | null>(null);
@@ -23,7 +17,12 @@ export default function OrderStatus() {
       setLoading(false);
       return;
     }
-    fetch(`/api/verify-order?order_id=${encodeURIComponent(orderId)}`)
+    // Credit top-up orders are tagged with a "JSKCR" id prefix (see worker.js)
+    const isCreditOrder = orderId.startsWith("JSKCR");
+    const endpoint = isCreditOrder
+      ? `/api/verify-credit-order?order_id=${encodeURIComponent(orderId)}`
+      : `/api/verify-order?order_id=${encodeURIComponent(orderId)}`;
+    fetch(endpoint)
       .then((r) => r.json())
       .then((d) => setData(d))
       .catch((e) => setData({ status: "UNKNOWN", error: e?.message || "Verification failed" }))
@@ -41,6 +40,7 @@ export default function OrderStatus() {
 
   const ok = data?.status === "PAID";
   const pending = data?.status === "ACTIVE" || data?.status === "PENDING";
+  const isCredits = data?.purpose === "credits";
 
   return (
     <div className="pt-24 min-h-screen flex items-center justify-center px-4">
@@ -57,7 +57,8 @@ export default function OrderStatus() {
           {ok ? "Payment Successful!" : pending ? "Payment Pending" : "Payment Failed"}
         </h1>
         <p className="text-gray-400 text-sm mb-6">
-          {ok && "Your order has been received. Our team will deliver shortly on Discord."}
+          {ok && isCredits && `${data?.creditsAdded?.toFixed(2) ?? ""} credits were added to your account.`}
+          {ok && !isCredits && "Your order has been received. Our team will deliver shortly on Discord."}
           {pending && "We're waiting for confirmation from the bank. You'll get an email once complete."}
           {!ok && !pending && (data?.error || "The payment did not go through. No money was charged.")}
         </p>
@@ -68,21 +69,29 @@ export default function OrderStatus() {
             {data.order_amount && (
               <div className="flex justify-between"><span className="text-gray-500">Amount</span><span className="text-white">₹{data.order_amount} {data.order_currency || "INR"}</span></div>
             )}
-            {data.customer_email && (
-              <div className="flex justify-between"><span className="text-gray-500">Email</span><span className="text-white text-xs">{data.customer_email}</span></div>
+            {isCredits && ok && (
+              <div className="flex justify-between"><span className="text-gray-500">New Balance</span><span className="text-yellow-300 font-bold">{data?.newBalance?.toFixed(2) ?? "—"} credits</span></div>
             )}
             <div className="flex justify-between"><span className="text-gray-500">Status</span><span className="text-white">{data.status}</span></div>
           </div>
         )}
 
         <div className="flex flex-col gap-2">
-          <a href="https://discord.gg/udHrZrp6Rw" target="_blank" rel="noreferrer"
-            className="block py-3 rounded-xl text-white font-bold gradient-purple glow-btn">
-            Join Discord for Delivery
-          </a>
-          <Link href="/products" className="block py-3 rounded-xl text-purple-300 font-semibold hover:bg-purple-900/30">
-            Back to Products
-          </Link>
+          {isCredits ? (
+            <Link href="/dashboard" className="block py-3 rounded-xl text-white font-bold gradient-purple glow-btn">
+              Back to Dashboard
+            </Link>
+          ) : (
+            <>
+              <a href="https://discord.gg/udHrZrp6Rw" target="_blank" rel="noreferrer"
+                className="block py-3 rounded-xl text-white font-bold gradient-purple glow-btn">
+                Join Discord for Delivery
+              </a>
+              <Link href="/products" className="block py-3 rounded-xl text-purple-300 font-semibold hover:bg-purple-900/30">
+                Back to Products
+              </Link>
+            </>
+          )}
         </div>
       </div>
     </div>
